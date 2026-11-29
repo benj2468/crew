@@ -125,6 +125,15 @@ describe("applyRoleEdit", () => {
     expect(changed).toEqual(["    model: opus"]);
   });
 
+  it("keeps the quoting and flow style of lane entries it does not change", () => {
+    const out = applyRoleEdit(TEXT, edit({ lane: { include: ["server/**", "Cargo.lock", "docs/**"], exclude: ["server/auth/**"] } }), false);
+    expect(out).toContain(`include: ["server/**", Cargo.lock, docs/**]`);
+    const block = TEXT.replace(`include: ["server/**", Cargo.lock]`, `include:\n        - "server/**"\n        # the lockfile is shared\n        - Cargo.lock`);
+    const out2 = applyRoleEdit(block, edit({ lane: { include: ["server/**", "docs/**"], exclude: ["server/auth/**"] } }), false);
+    expect(out2).toContain(`        - "server/**"\n        - docs/**\n`);
+    expect(out2).not.toContain("Cargo.lock\n      #");
+  });
+
   it("is the identity when nothing changed", () => {
     expect(applyRoleEdit(TEXT, edit(), false)).toBe(TEXT);
   });

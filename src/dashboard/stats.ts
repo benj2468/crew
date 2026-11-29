@@ -34,8 +34,13 @@ export interface RoleStats {
   costByDay: Record<string, number>;
   /** Sessions that reported `blocked`. */
   blocked: SessionRef[];
-  /** Sessions with a non-zero exit, or no `RESULT:` line (a crash, timeout or exhausted budget). */
+  /** Ended sessions with a non-zero exit, or no `RESULT:` line (a crash, timeout or exhausted budget). */
   failed: SessionRef[];
+  /**
+   * Sessions with no end line: still running, or the orchestrator itself was
+   * killed. Kept apart from `failed`, since neither is the role's doing.
+   */
+  unfinished: SessionRef[];
   /** `changes` verdicts, escalations and flags on the role's PRs. */
   prSignals: PrSignal[];
   /** The role's sessions, newest first. */
@@ -91,9 +96,27 @@ function emptyStats(role: string): RoleStats {
     costByDay: {},
     blocked: [],
     failed: [],
+    unfinished: [],
     prSignals: [],
     recent: [],
   };
+}
+
+/** A file outside the role's lane, and the PRs that were flagged for it. */
+export interface OutOfLaneFile {
+  path: string;
+  /** Distinct PR numbers, ascending. */
+  prs: number[];
+}
+
+/**
+ * The files a role's PRs were flagged for touching outside its lane, read
+ * from the `flagged` signals' reasons (`… outside the <agent> lane (a,b) …`).
+ * Most-flagged first, then by path. A file that keeps showing up here is a
+ * lane the config draws too tight, or a prompt that lets the role wander.
+ */
+export function outOfLaneFiles(signals: readonly PrSignal[]): OutOfLaneFile[] {
+  throw new Error("not implemented");
 }
 
 /**
