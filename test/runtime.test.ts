@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { parseLoopLog } from "../src/dashboard/runs.js";
 import {
   endLine,
+  gitEnv,
   ghWrapperScript,
   loopLogLine,
   runDirFor,
@@ -71,6 +72,18 @@ describe("sessionEnv", () => {
     expect(env.GIT_AUTHOR_NAME).toBe("crew-x[bot]");
     expect(env.GIT_COMMITTER_EMAIL).toBe("42+crew-x[bot]@users.noreply.github.com");
     expect(env.CARGO_BUILD_JOBS).toBe("2");
+  });
+});
+
+describe("gitEnv", () => {
+  it("lets the orchestrator's own git reach an ssh remote over https, keeping the rest of the environment", () => {
+    const env = gitEnv({ PATH: "/bin", HOME: "/h", GIT_CONFIG_COUNT: "9" });
+    expect(env.PATH).toBe("/bin");
+    expect(env.HOME).toBe("/h");
+    expect(env.GIT_CONFIG_COUNT).toBe("2");
+    expect(env.GIT_CONFIG_KEY_0).toBe("url.https://github.com/.insteadOf");
+    expect(env.GIT_CONFIG_VALUE_0).toBe("git@github.com:");
+    expect(env.GIT_CONFIG_VALUE_1).toBe("!gh auth git-credential");
   });
 });
 
