@@ -156,6 +156,39 @@ function blockedReason(input: OverviewInput, role: string, mine: readonly Ref[])
  * errors, approved PRs ready to merge, agents overdue for a run, sessions
  * that failed in the last day, and spend well above a role's usual level.
  */
+/**
+ * Low disk, the one thing that stops every agent at once without saying so
+ * anywhere but its run logs. Below `env.minFreeGb` a run refuses to start, so
+ * that outranks everything. Below twice that is a softer warning: the loop
+ * clears build caches on its own before then, so still being there means it
+ * couldn't.
+ */
+function diskAttention(input: OverviewInput): AttentionItem | null {
+  if (!input.disk) return null;
+  const min = input.config.env.minFreeGb ?? 6;
+  const free = input.disk.freeBytes / 1024 ** 3;
+  const freeText = `${free.toFixed(1)} GB free on ${input.disk.path}`;
+  if (free < min) {
+    return {
+      kind: "disk",
+      urgency: 0,
+      title: "The disk is full: agents can't run",
+      why: `${freeText}; a run needs ${min} GB to start. Clear build caches or old Nix generations.`,
+      href: "/runs",
+    };
+  }
+  if (free < 2 * min) {
+    return {
+      kind: "disk",
+      urgency: 45,
+      title: "The disk is getting full",
+      why: `${freeText}; runs stop below ${min} GB.`,
+      href: "/runs",
+    };
+  }
+  return null;
+}
+
 export function buildAttention(input: OverviewInput): AttentionItem[] {
   const { config } = input;
   const now = input.now.getTime();
@@ -255,6 +288,9 @@ export function buildAttention(input: OverviewInput): AttentionItem[] {
   for (const p of input.problems) {
     if (p.level === "error") items.push({ kind: "config", urgency: 25, title: "The team's config has a problem", why: p.message, href: "/config" });
   }
+
+  const disk = diskAttention(input);
+  if (disk) items.push(disk);
 
   return items.sort((a, b) => a.urgency - b.urgency || (b.at ? ms(b.at) : 0) - (a.at ? ms(a.at) : 0));
 }

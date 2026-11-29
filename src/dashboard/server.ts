@@ -7,7 +7,7 @@
  * path that writes to the control repo or to GitHub: proposals go to a
  * {@link RecordingPrClient}.
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, statfsSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { checkProject, type Problem } from "../check.js";
 import { parseConfig, promptFiles, type Config } from "../config.js";
@@ -17,7 +17,21 @@ import type { GhData } from "./ghdata.js";
 import { homePage, rolePage } from "./home.js";
 import { raw, type SafeHtml } from "./html.js";
 import { ownershipView } from "./lanesview.js";
-import { agentCards, buildAttention, buildFeed, configNotes, roleReport, type OverviewInput } from "./overview.js";
+import { agentCards, buildAttention, buildFeed, configNotes, roleReport, type DiskSpace, type OverviewInput } from "./overview.js";
+
+/**
+ * Free space on the filesystem holding `path` (the control repo's checkout,
+ * beside which the agents' worktrees live). `bavail`, not `bfree`: what an
+ * unprivileged process can actually use. Undefined if it cannot be read.
+ */
+function diskSpace(path: string): DiskSpace | undefined {
+  try {
+    const s = statfsSync(path);
+    return { path, freeBytes: s.bavail * s.bsize, totalBytes: s.blocks * s.bsize };
+  } catch {
+    return undefined;
+  }
+}
 import {
   configPage,
   editorPage,
@@ -226,6 +240,8 @@ export function createDashboard(opts: DashboardOptions): Server {
       const [runs, state] = await Promise.all([opts.runs.listRuns(), ghState(config, key, force)]);
       const input: OverviewInput = { config, now, runs, problems: l.problems };
       if (state.data) input.gh = state.data;
+      const disk = diskSpace(opts.root);
+      if (disk) input.disk = disk;
       return { input, state };
     };
 
