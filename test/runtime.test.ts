@@ -6,6 +6,7 @@ import { parseLoopLog } from "../src/dashboard/runs.js";
 import {
   endLine,
   findOnPath,
+  lockWaitSeconds,
   gitEnv,
   ghWrapperScript,
   loopLogLine,
@@ -79,6 +80,12 @@ describe("sessionEnv", () => {
     expect(env.GIT_AUTHOR_NAME).toBe("crew-x[bot]");
     expect(env.GIT_COMMITTER_EMAIL).toBe("42+crew-x[bot]@users.noreply.github.com");
     expect(env.CARGO_BUILD_JOBS).toBe("2");
+  });
+});
+
+describe("lockWaitSeconds", () => {
+  it("queues every run behind the one holding the lock, rather than dropping its slot", () => {
+    for (const cmd of ["work", "review", "sweep"]) expect(lockWaitSeconds(cmd)).toBe(4 * 3600);
   });
 });
 

@@ -258,6 +258,24 @@ describe("runReview", () => {
     expect(gh.tasks).toEqual([]);
   });
 
+  it("gives every waiting PR a step before any PR gets a second one", async () => {
+    // #9 needs a round of changes; #5 is approvable as is. Depth-first, #5
+    // would wait for #9's whole review ⇄ response cycle.
+    const gh = new FakeGitHub([
+      { number: 9, title: "fix: b", headRefName: "crew/backend/b" },
+      { number: 5, title: "feat: a" },
+    ]).script(changes(9), approve(5), pushes(9, "bbb002"), approve(9));
+    await runReview(c, gh);
+    expect(gh.tasks.map((t) => `${t.mode} #${"pr" in t ? t.pr.number : "?"}`)).toEqual([
+      "review #9",
+      "review #5",
+      "respond #9",
+      "review #9",
+    ]);
+    expect(gh.labelsOf(5)).toEqual(["crew::approved", "crew::backend"]);
+    expect(gh.labelsOf(9)).toEqual(["crew::approved", "crew::backend"]);
+  });
+
   it("drives bug fixes first", async () => {
     const gh = new FakeGitHub([
       { number: 5, title: "feat: a" },
