@@ -49,6 +49,13 @@ describe("pruneCaches", () => {
     expect(existsSync(join(root, "wt-backend/target/debug/incremental"))).toBe(false);
   });
 
+  it("prunes the shared build dirs once, not through each worktree's link", () => {
+    const root = tree(["state/shared/target/debug/incremental", "state/shared/target/debug/deps", "wt-backend"]);
+    const removed = pruneCaches(c, join(root, "wt-{role}"), join(root, "state/shared"));
+    expect(removed).toEqual([join(root, "state/shared/target/debug/incremental")]);
+    expect(existsSync(join(root, "state/shared/target/debug/deps"))).toBe(true);
+  });
+
   it("skips roles with no worktree yet, and does nothing without a prune config", () => {
     const root = tree(["wt-backend/target/debug/incremental"]);
     expect(pruneCaches(cfg(), join(root, "wt-{role}"))).toEqual([]);
