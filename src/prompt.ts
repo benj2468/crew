@@ -191,6 +191,27 @@ export function systemPromptFrom(parts: string[]): string {
 }
 
 /**
+ * What every crew session is told before the project's own prompts: that it
+ * runs unattended. Claude Code's own messages are written for a person at a
+ * terminal: a refused tool call says "STOP … and wait for the user", and a
+ * session that obeys holds the project's lock, doing nothing, until its
+ * timeout. (wayfinder lost 30 minutes and a false escalation to exactly that.)
+ */
+export const CREW_PREAMBLE = `# Running under crew
+
+You are running unattended, started by crew (an orchestrator), not by a person. No one reads this session while it runs, and no one will answer you in it: everything you need is in the task message, the repository and GitHub. Whatever you have to say to a human goes on GitHub (a PR or issue comment, your log issue), never into this session.
+
+A tool call may be refused, by the permission classifier or by crew's tool policy, and the refusal may say to stop and wait for the user. There is no user to wait for. Treat a refusal as "not that way": find another way to do the same thing within your rules. If there is none and the task cannot be finished without it, end the run now with \`RESULT: blocked <the command that was refused, and why you needed it>\`, so the human who reads the escalation knows exactly what to allow.
+
+While you wait on something you started (a build, a simulation), keep working, or check on it with a bounded wait: no wakeups and no open-ended sleeps. The project's other agents wait for your run to end.
+`;
+
+/** A session's whole system prompt: {@link CREW_PREAMBLE}, then the project's prompt files in order. */
+export function sessionSystemPrompt(parts: string[]): string {
+  return systemPromptFrom([CREW_PREAMBLE, ...parts]);
+}
+
+/**
  * Read a session's final text for its `RESULT:` line (the last one wins).
  * Forms: `noop`, `opened #n`, `updated #n`, `reviewed #n [approve|changes]`,
  * `blocked <reason>`. Anything else, or no line, is null: the result is

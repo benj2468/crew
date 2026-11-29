@@ -26,7 +26,7 @@ import type { LoopPorts } from "./loop.js";
 import type { PrRef } from "./plan.js";
 import { pruneCaches } from "./prune.js";
 import { linkShared } from "./shared.js";
-import { contextBlock, parseResult, systemPromptFrom, taskMessage } from "./prompt.js";
+import { contextBlock, parseResult, sessionSystemPrompt, taskMessage } from "./prompt.js";
 import { endLine, findOnPath, ghWrapperScript, gitEnv, loopLogLine, runDirFor, sessionEnv, sessionStem, startLine, type SessionIdentity } from "./runtime.js";
 import { durationMs, runSession } from "./session.js";
 import type { RunResult, Task } from "./task.js";
@@ -204,7 +204,7 @@ export class Run implements LoopPorts {
     const board = await fetchBoard(this.#access, config);
     const today = new Date().toISOString().slice(0, 10);
     const message = taskMessage(config, task, contextBlock(config, { role, board, baseRef: ref, baseSha: this.#baseSha, today }));
-    const system = systemPromptFrom(promptFiles(config, role).map((f) => showAt(root, ref, f.path)));
+    const system = sessionSystemPrompt(promptFiles(config, role).map((f) => showAt(root, ref, f.path)));
 
     const stem = join(this.runDir, sessionStem(new Date(), title));
     writeFileSync(`${stem}.task`, message + "\n");
