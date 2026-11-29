@@ -41,8 +41,7 @@ and `review`, `sweep` and `poke` run themselves.
 ```nix
 # flake inputs: crew.url = "github:benj2468/crew";
 imports = [ inputs.crew.nixosModules.default ];
-nixpkgs.overlays = [ inputs.crew.overlays.default ];  # pkgs.crew: the CLI, and the module's package
-environment.systemPackages = [ pkgs.crew ];           # crew status / dry-run / serve by hand
+nixpkgs.overlays = [ inputs.crew.overlays.default ];  # pkgs.crew, which the module runs and puts on PATH
 services.crew = {
   enable = true;
   user = "alice";

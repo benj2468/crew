@@ -181,6 +181,9 @@ in
   };
 
   config = mkIf cfg.enable {
+    # The same build the units run, on PATH for looking in by hand:
+    # crew status, dry-run, serve.
+    environment.systemPackages = [ cfg.package ];
     users.users.${cfg.user}.linger = true;
     programs.nix-ld.enable = mkIf (cfg.claudeExecutable == null) (lib.mkDefault true);
     systemd.user.services = lib.mkMerge (lib.mapAttrsToList unitsOf cfg.projects);

@@ -108,6 +108,7 @@
             assert expect "unknown schedule key rejected" bad.success false;
             assert expect "package is the overlay's pkgs.crew" sys.config.services.crew.package.drvPath sys.pkgs.crew.drvPath;
             assert expect "package without the overlay" bare.name "crew-0.0.0";
+            assert expect "CLI on PATH" (builtins.elem sys.config.services.crew.package sys.config.environment.systemPackages) true;
             pkgs.writeText "crew-module-check" (
               builtins.toJSON (map exe [ "crew-demo-backend" "crew-demo-sweep" "crew-demo-poke" ])
             );
