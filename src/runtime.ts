@@ -37,6 +37,18 @@ export function wrapCommand(opts: WrapOptions, command: string, args: readonly s
 }
 
 /**
+ * How long a run waits for the project's lock before giving up. Every run
+ * waits rather than dropping its slot, so a long run delays the others
+ * instead of costing them an hour. A run that is still waiting when its timer
+ * fires again is not started twice (systemd starts no unit that is already
+ * starting), so each role holds at most one place in the queue, and a queued
+ * run reads GitHub only once it holds the lock.
+ */
+export function lockWaitSeconds(_cmd: string): number {
+  return 4 * 3600;
+}
+
+/**
  * The first executable named `name` on `path` (a PATH value), or null. Done
  * here rather than with `command -v`, because a bash spawned under systemd can
  * replace the PATH it was given with the login one (see {@link wrapCommand}).

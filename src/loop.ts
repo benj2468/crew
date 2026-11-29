@@ -155,88 +155,102 @@ class Pass {
     return null;
   }
 
-  /** Drive one PR through review ⇄ response until it is approved, escalated, or waiting outside the loop. */
-  async cycle(pr: PrRef, role: string) {
+  /**
+   * Advance one PR by one step: a review (with the author's notes run, when an
+   * approval carries notes) or the author's response. Returns whether a
+   * session ran, so a pass knows when nothing is left to do. A PR that is
+   * approved, escalated or waiting outside the loop takes no step.
+   */
+  async step(pr: PrRef, role: string): Promise<boolean> {
     const { roundsPerCycle: cap, restartsPerCycle: maxRestarts } = this.config.limits;
     const L = this.config.labels;
-    for (;;) {
-      const state = this.state(pr);
-      if (state === "needs-review") {
-        const snap = await this.ports.snapshot(pr);
-        const { rounds, restarts } = cycleCounts(snap.reviews, snap.handbackAt, this.config.markerTags);
-        const round = rounds + 1;
-        if (round > cap) return this.escalate(pr, `it has had ${cap} review rounds`);
-        const files = snap.files.map((path) => ({ repo: snap.repo, path }));
-        const before = this.markerCount(snap);
-        await this.ports.session({
-          mode: "review",
+    const state = this.state(pr);
+    if (state === "changes") {
+      const result = await this.ports.session({ mode: "respond", pr, author: role });
+      if (result?.kind === "blocked") await this.escalate(pr, `the author is blocked (${result.reason})`);
+      else await this.setState(pr, L.needsReview);
+      return true;
+    }
+    if (state !== "needs-review") return false;
+
+    const snap = await this.ports.snapshot(pr);
+    const { rounds, restarts } = cycleCounts(snap.reviews, snap.handbackAt, this.config.markerTags);
+    const round = rounds + 1;
+    if (round > cap) {
+      await this.escalate(pr, `it has had ${cap} review rounds`);
+      return false;
+    }
+    const files = snap.files.map((path) => ({ repo: snap.repo, path }));
+    const before = this.markerCount(snap);
+    await this.ports.session({
+      mode: "review",
+      pr,
+      author: role,
+      round,
+      restarts,
+      head: snap.headSha,
+      outOfLane: this.lanes.outOfLane(role, files).map((f) => f.path),
+      gates: [...new Set(files.flatMap((f) => this.lanes.gatesFor(f)))],
+    });
+    const after = await this.awaitMarker(pr, before);
+    if (!after) {
+      await this.escalate(pr, `the ${this.reviewer}'s run posted no verdict marker`);
+      return true;
+    }
+    const m = lastMarker(this.config, after)!;
+
+    if (m.verdict === "approve") {
+      let latest = after;
+      if (m.notes > 0) {
+        const final = round >= cap;
+        await this.ports.session({ mode: "notes", pr, author: role, final });
+        if (!final) {
+          latest = await this.ports.snapshot(pr);
+          if (latest.headSha !== after.headSha) {
+            // The author acted on the notes: review again, on a later pass.
+            await this.setState(pr, L.needsReview);
+            return true;
+          }
+        }
+      }
+      const why = this.gateReason(role, latest);
+      if (why) await this.flagHuman(pr, why);
+      else await this.setState(pr, L.approved);
+      return true;
+    }
+
+    // Changes still wanted on the last round: the reviewer either restarts
+    // the cycle (once, by default) or hands the PR to a human.
+    if (round >= cap) {
+      const used = cycleCounts(after.reviews, after.handbackAt, this.config.markerTags).restarts;
+      if (m.next === "restart" && used <= maxRestarts) {
+        this.ports.log(`#${pr.number}: the ${this.reviewer} restarted the review cycle (${used}/${maxRestarts})`);
+        await this.ports.comment(
           pr,
-          author: role,
-          round,
-          restarts,
-          head: snap.headSha,
-          outOfLane: this.lanes.outOfLane(role, files).map((f) => f.path),
-          gates: [...new Set(files.flatMap((f) => this.lanes.gatesFor(f)))],
-        });
-        const after = await this.awaitMarker(pr, before);
-        if (!after) return this.escalate(pr, `the ${this.reviewer}'s run posted no verdict marker`);
-        const m = lastMarker(this.config, after)!;
-
-        if (m.verdict === "approve") {
-          let latest = after;
-          if (m.notes > 0) {
-            const final = round >= cap;
-            await this.ports.session({ mode: "notes", pr, author: role, final });
-            if (!final) {
-              latest = await this.ports.snapshot(pr);
-              if (latest.headSha !== after.headSha) {
-                await this.setState(pr, L.needsReview);
-                continue;
-              }
-            }
-          }
-          const why = this.gateReason(role, latest);
-          return why ? this.flagHuman(pr, why) : this.setState(pr, L.approved);
-        }
-
-        // Changes still wanted on the last round: the reviewer either restarts
-        // the cycle (once, by default) or hands the PR to a human.
-        if (round >= cap) {
-          const used = cycleCounts(after.reviews, after.handbackAt, this.config.markerTags).restarts;
-          if (m.next === "restart" && used <= maxRestarts) {
-            this.ports.log(`#${pr.number}: the ${this.reviewer} restarted the review cycle (${used}/${maxRestarts})`);
-            await this.ports.comment(
-              pr,
-              `${this.config.agentSignature} **orchestrator**: the ${this.reviewer} restarted the review cycle ` +
-                `(restart ${used} of ${maxRestarts}). The round count resets; its latest review is the brief.`,
-            );
-          } else if (m.next === "restart") {
-            return this.escalate(
-              pr,
-              `the ${this.reviewer} asked to restart again, but all ${maxRestarts} restart(s) are used, so a human decides`,
-            );
-          } else {
-            return this.escalate(
-              pr,
-              `the ${this.reviewer} handed it to a human after ${cap} rounds. Its latest review says what needs deciding`,
-            );
-          }
-        }
-        await this.setState(pr, L.changes);
-      } else if (state === "changes") {
-        const result = await this.ports.session({ mode: "respond", pr, author: role });
-        if (result?.kind === "blocked") return this.escalate(pr, `the author is blocked (${result.reason})`);
-        await this.setState(pr, L.needsReview);
+          `${this.config.agentSignature} **orchestrator**: the ${this.reviewer} restarted the review cycle ` +
+            `(restart ${used} of ${maxRestarts}). The round count resets; its latest review is the brief.`,
+        );
       } else {
-        return;
+        await this.escalate(
+          pr,
+          m.next === "restart"
+            ? `the ${this.reviewer} asked to restart again, but all ${maxRestarts} restart(s) are used, so a human decides`
+            : `the ${this.reviewer} handed it to a human after ${cap} rounds. Its latest review says what needs deciding`,
+        );
+        return true;
       }
     }
+    await this.setState(pr, L.changes);
+    return true;
   }
 }
 
 /**
- * One review pass: adopt new agent PRs, re-queue stale ones, then drive each
- * waiting PR through review ⇄ response, bug fixes first.
+ * One review pass: adopt new agent PRs, re-queue stale ones, then drive every
+ * waiting PR through review ⇄ response, breadth first: each round gives every
+ * PR one step (bug fixes first), and rounds repeat until none takes a step.
+ * Depth first, one PR's whole cycle (a rework can take many minutes) would
+ * hold up every PR behind it. The round caps bound each PR, so this ends.
  */
 export async function runReview(config: Config, ports: LoopPorts): Promise<void> {
   const snaps = await ports.snapshots();
@@ -254,7 +268,11 @@ export async function runReview(config: Config, ports: LoopPorts): Promise<void>
     const role = agentRoleOf(config, s);
     return role === null ? [] : [{ s, role }];
   });
-  for (const { s, role } of fixFirst(agentPrs, (p) => p.s)) await pass.cycle(refOf(s), role);
+  const order = fixFirst(agentPrs, (p) => p.s);
+  for (let moved = true; moved; ) {
+    moved = false;
+    for (const { s, role } of order) if (await pass.step(refOf(s), role)) moved = true;
+  }
 }
 
 /**

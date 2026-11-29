@@ -13,7 +13,7 @@ import { configAccess, fetchSnapshots, mintInstallationToken } from "./github.js
 import { runReview, runSweep, runWork } from "./loop.js";
 import { feedbackDue } from "./plan.js";
 import { Run, showAt } from "./runner.js";
-import { tokenFresh, type CachedToken } from "./runtime.js";
+import { lockWaitSeconds, tokenFresh, type CachedToken } from "./runtime.js";
 
 /** Exit status a lock wait that timed out returns (`flock -E`). */
 const LOCK_BUSY = 75;
@@ -70,16 +70,15 @@ function selfArgv(): string[] {
 
 /**
  * Re-run this command under `flock` on the project's lock, once. A run takes
- * the lock for its whole length, so two never build or push at once.
- * `sweep` waits up to four hours for it; the hourly commands skip, since the
- * next hour retries.
+ * the lock for its whole length, so two never build or push at once, and a
+ * run that finds it taken waits its turn (see `lockWaitSeconds`).
  *
  * @returns the exit status to finish with, or null when already holding the lock.
  */
 export function underLock(stateDir: string, cmd: string): number | null {
   if (process.env.CREW_LOCKED === "1") return null;
   mkdirSync(stateDir, { recursive: true });
-  const wait = cmd === "sweep" ? 4 * 3600 : 0;
+  const wait = lockWaitSeconds(cmd);
   const r = spawnSync("flock", ["-E", String(LOCK_BUSY), "-w", String(wait), join(stateDir, "lock"), ...selfArgv(), ...process.argv.slice(2)], {
     stdio: "inherit",
     env: { ...process.env, CREW_LOCKED: "1" },
@@ -133,14 +132,13 @@ export async function cmdRun(o: RunCmdOptions, cmd: "work" | "review" | "sweep",
 
 /**
  * `crew poke`: start a role's unit now if a human has left the last word on
- * one of its PRs since the role was last started for them. Never holds the
- * lock (a unit started while a run holds it would only skip), and starts no
- * session itself: the unit is the scheduled run, lock and all.
+ * one of its PRs since the role was last started for them. Starts no session
+ * itself: the unit is the scheduled run, lock and all, so while another run
+ * holds the lock the started unit waits its turn, and a unit already waiting
+ * is not started twice.
  */
 export async function cmdPoke(o: RunCmdOptions, unitPrefix: string): Promise<number> {
   mkdirSync(o.stateDir, { recursive: true });
-  const probe = spawnSync("flock", ["-n", join(o.stateDir, "lock"), "true"]);
-  if (probe.status !== 0) return 0;
   const snaps = await fetchSnapshots(await configAccess(o.config), o.config);
   for (const { role, at } of feedbackDue(o.config, snaps)) {
     const seenPath = join(o.stateDir, `poke-${role}`);
