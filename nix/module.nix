@@ -115,6 +115,10 @@ let
       lib.nameValuePair "${p.unitPrefix}${key}" {
         description = "crew ${pname}: ${commandFor p key}";
         unitConfig.ConditionUser = cfg.user;
+        # A rebuild must not kill a run partway (or a queued one): it
+        # finishes on the build it started with, and the next start takes
+        # the new one.
+        restartIfChanged = false;
         path = [
           cfg.package
           pkgs.gh
