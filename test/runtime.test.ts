@@ -42,6 +42,11 @@ describe("wrapCommand", () => {
     ]);
   });
 
+  it("names the scope when asked, so the session can be stopped as a whole", () => {
+    const { args } = wrapCommand({ scope: true, scopeUnit: "crew-session-1-2", worktree: "/w" }, "claude", []);
+    expect(args.slice(0, 5)).toEqual(["--user", "--scope", "--quiet", "--unit", "crew-session-1-2"]);
+  });
+
   it("without a scope, memory cap or shell, is just nice", () => {
     expect(wrapCommand({ scope: false, worktree: "/w" }, "claude", ["x"])).toEqual({ command: "nice", args: ["-n", "10", "claude", "x"] });
   });
