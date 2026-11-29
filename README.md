@@ -11,8 +11,14 @@ when, the guardrails, and the loop's state (kept on GitHub, not on disk).
 npm install
 npm run crew -- check  --root <control-repo> [--config <crew.yaml>]   # validate lanes, prompts, gates
 npm run crew -- status --root <control-repo> [--config <crew.yaml>]   # open agent PRs and their loop state
+npm run crew -- app create [--name <n>]                               # create crew's GitHub App (once)
+npm run crew -- app check  --root <control-repo>                      # App installed everywhere, permissions exact
 npm test
 ```
+
+With `github: {app: <slug>}` in `crew.yaml`, crew talks to GitHub as that App,
+reading its key from `$CREW_APP_DIR` or `~/.config/crew/apps/<slug>/`.
+Without it, crew uses your own `gh` login.
 
 [`examples/wayfinder/crew.yaml`](examples/wayfinder/crew.yaml) describes
 wayfinder's live team. `status` against it matches `run-loop.sh status`.

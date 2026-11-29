@@ -15,7 +15,8 @@ import { Octokit } from "@octokit/rest";
 import { appManifest, defaultAppName, manifestFormHtml, manifestPostUrl, saveAppCredentials, type AppConversion, type AppOwner } from "./app.js";
 import { checkProject } from "./check.js";
 import { parseConfig, type Config, type RepoPath } from "./config.js";
-import { fetchSnapshots, operatorOctokit } from "./github.js";
+import { loadAppCredentials, permissionProblems, resolveAppDir } from "./appauth.js";
+import { appAccess, fetchSnapshots, operatorAccess, operatorOctokit, type GitHubAccess } from "./github.js";
 import { computeStatus, formatStatus } from "./status.js";
 
 const USAGE = `usage: crew <command> [options]
@@ -25,6 +26,8 @@ commands:
   status   list open agent PRs with their loop state
   app create [--name <n>] [--org <o>] [--port 3999] [--dir <d>]
            create crew's GitHub App (manifest flow); saves its key under --dir
+  app check
+           the config's App is installed on every repo, with exactly crew's permissions
 
 options:
   --root <dir>             the control repo's checkout (default: .)
@@ -72,8 +75,33 @@ function cmdCheck(root: string, config: Config, checkouts: string[]): number {
   return errors ? 1 : 0;
 }
 
+/** GitHub access for `config`: as its App when it names one, else as the operator. */
+async function access(config: Config): Promise<GitHubAccess> {
+  const slug = config.github.app;
+  if (!slug) return operatorAccess();
+  const dir = resolveAppDir(slug, process.env, homedir());
+  return appAccess(config, loadAppCredentials(dir, slug, (p) => readFileSync(p, "utf8")));
+}
+
+/**
+ * `crew app check`: the App is installed on every project repo, its live
+ * permissions are exactly crew's, and its posts are trusted (`agentLogins`).
+ */
+async function cmdAppCheck(config: Config): Promise<number> {
+  if (!config.github.app) fail("the config names no github.app");
+  const gh = await access(config);
+  const problems = permissionProblems(gh.app!.permissions);
+  if (!config.agentLogins.includes(gh.login)) {
+    problems.push({ level: "warning", message: `agentLogins does not list ${gh.login}, so the App's review markers will be ignored` });
+  }
+  for (const p of problems) console.log(`${p.level}: ${p.message}`);
+  const errors = problems.filter((p) => p.level === "error").length;
+  console.log(errors ? `${errors} error(s)` : `ok: ${gh.login} is installed on ${config.repos.join(", ")} with crew's permissions`);
+  return errors ? 1 : 0;
+}
+
 async function cmdStatus(config: Config): Promise<number> {
-  const snaps = await fetchSnapshots(operatorOctokit(), config);
+  const snaps = await fetchSnapshots(await access(config), config);
   console.log(formatStatus(config, computeStatus(config, snaps)));
   return 0;
 }
@@ -161,12 +189,13 @@ async function main(argv: string[]): Promise<number> {
     console.log(USAGE);
     return cmd || values.help ? 0 : 2;
   }
-  if (cmd === "app") {
-    if (positionals[1] !== "create") fail(`unknown app command "${positionals[1] ?? ""}"\n${USAGE}`);
-    return cmdAppCreate(values);
-  }
+  if (cmd === "app" && positionals[1] === "create") return cmdAppCreate(values);
   const root = resolve(values.root);
   const config = loadConfig(root, values.config);
+  if (cmd === "app") {
+    if (positionals[1] !== "check") fail(`unknown app command "${positionals[1] ?? ""}"\n${USAGE}`);
+    return cmdAppCheck(config);
+  }
   switch (cmd) {
     case "check":
       return cmdCheck(root, config, values.checkout);

@@ -6,7 +6,9 @@
  * fetch functions only page through the REST API and hand it the results.
  */
 import { execFileSync } from "node:child_process";
+import { createAppAuth } from "@octokit/auth-app";
 import { Octokit } from "@octokit/rest";
+import { installationsFor, type AppCredentials } from "./appauth.js";
 import type { Config } from "./config.js";
 import type { ReviewPost } from "./markers.js";
 import { roleOfBranch, type PrSnapshot } from "./status.js";
@@ -104,10 +106,79 @@ export function operatorOctokit(): Octokit {
   return new Octokit({ auth });
 }
 
+/** A GitHub client per project repo, and who it acts as. */
+export interface GitHubAccess {
+  /** The client to use for `repo` (`owner/name`). */
+  forRepo(repo: string): Octokit;
+  /** `<slug>[bot]` for an App, or the operator's login. */
+  login: string;
+  /** Set when acting as an App. */
+  app?: { slug: string; permissions: Record<string, string> };
+}
+
+/**
+ * Access as the config's GitHub App: one installation client per repo, each
+ * refreshing its hour-long token on its own (`@octokit/auth-app`).
+ *
+ * @throws listing every repo the App is not installed on, with the URL to fix it.
+ */
+export async function appAccess(config: Config, creds: AppCredentials): Promise<GitHubAccess> {
+  // A 404 from the installation lookup is an expected answer ("not installed"), so the
+  // request log is silenced here; every other failure still throws and is reported.
+  const quiet = { debug() {}, info() {}, warn: console.warn, error() {} };
+  const asApp = new Octokit({
+    authStrategy: createAppAuth,
+    auth: { appId: creds.id, privateKey: creds.privateKey },
+    log: quiet,
+  });
+  const { data: app } = await asApp.rest.apps.getAuthenticated();
+  if (!app) throw new Error(`GitHub returned no App for id ${creds.id}`);
+  const lookup = async (repo: string) => {
+    const [owner, name] = repo.split("/") as [string, string];
+    try {
+      return (await asApp.rest.apps.getRepoInstallation({ owner, repo: name })).data.id;
+    } catch (e) {
+      if ((e as { status?: number }).status === 404) return null;
+      throw e;
+    }
+  };
+  const found = await installationsFor(config.repos, lookup);
+  if (!found.ok) {
+    throw new Error(
+      `App ${creds.slug} is not installed on ${found.missing.join(", ")}; add ${found.missing.length > 1 ? "them" : "it"} at ` +
+        `https://github.com/apps/${creds.slug}/installations/new`,
+    );
+  }
+  const clients = new Map<number, Octokit>();
+  for (const id of new Set(found.installations.values())) {
+    clients.set(
+      id,
+      new Octokit({ authStrategy: createAppAuth, auth: { appId: creds.id, privateKey: creds.privateKey, installationId: id } }),
+    );
+  }
+  return {
+    forRepo: (repo) => {
+      const id = found.installations.get(repo);
+      if (id === undefined) throw new Error(`${repo} is not one of the project's repos`);
+      return clients.get(id)!;
+    },
+    login: `${creds.slug}[bot]`,
+    app: { slug: creds.slug, permissions: { ...(app.permissions as Record<string, string>) } },
+  };
+}
+
+/** Access as the operator (`gh` login or `GH_TOKEN`), for configs that name no App. */
+export async function operatorAccess(): Promise<GitHubAccess> {
+  const octokit = operatorOctokit();
+  const { data } = await octokit.rest.users.getAuthenticated();
+  return { forRepo: () => octokit, login: data.login };
+}
+
 /** Snapshots of every open agent PR across the project's repos. */
-export async function fetchSnapshots(octokit: Octokit, config: Config): Promise<PrSnapshot[]> {
+export async function fetchSnapshots(access: GitHubAccess, config: Config): Promise<PrSnapshot[]> {
   const out: PrSnapshot[] = [];
   for (const repo of config.repos) {
+    const octokit = access.forRepo(repo);
     const [owner, name] = repo.split("/") as [string, string];
     const pulls = await octokit.paginate(octokit.rest.pulls.list, { owner, repo: name, state: "open", per_page: 100 });
     const agentPulls = pulls.filter((p) => roleOfBranch(config, p.head.ref) !== null);

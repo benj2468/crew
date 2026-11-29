@@ -8,6 +8,10 @@
 project: wayfinder
 repos: [benj2468/wayfinder]
 humans: [benj2468]
+# crew reads GitHub as the App. Its posts are trusted alongside Ben's: until
+# the agents move over to the App they still post as benj2468.
+github: {app: crew-benj2468}
+agentLogins: ["crew-benj2468[bot]"]
 branchPrefix: "agent/{role}/"
 labels:
   needsReview: agent::needs-review
