@@ -1,0 +1,251 @@
+# 01: crew architecture
+
+Status: Proposed (2026-11-28)
+
+## What crew is
+
+crew runs a **team of headless Claude Code agents on one project**. Each
+agent owns a *lane* of the project's code. Agents communicate through
+GitHub (PRs, reviews, issues), a reviewer agent drives every PR to a verdict,
+and a human signs off and merges. crew is the orchestrator around them: it
+decides who runs when, enforces the guardrails, and keeps the loop's state.
+
+It is extracted from the agent team that has run on
+[wayfinder](https://github.com/benj2468/wayfinder) since 2026-11-26
+(`scripts/agents/run-loop.sh`, about 650 lines of bash). The first milestone is
+that wayfinder runs on crew instead. Nothing here should be more general than
+a second, real project would need.
+
+### What already exists, and why crew is not one of them
+
+- **`anthropics/claude-code-action`** runs one Claude Code agent per GitHub
+  event. It has no lanes, no reviewer loop and no team. crew may use the same
+  event triggers later (M4) but is a different layer.
+- **Self-hosted agent platforms** (OpenBot, ProPR, Orbi, autosolve, Open SWE)
+  take an issue to a PR, and some review it. None of them assign ownership by
+  path, gate review in rounds, or route certain changes to a human by
+  content.
+- **Claude Managed Agents** hosts the loop and a sandbox per session, with
+  scheduled deployments and multi-agent workflows. It bills API tokens plus
+  session runtime, where crew is built to run on a Claude subscription on a
+  box you already have. Revisit once the cost picture is known (see Open
+  questions).
+
+## Concepts
+
+| Concept | What it is |
+|---|---|
+| **Project** | The unit a team works on: one or more GitHub repos, plus a *control repo* that holds the team's config. A one-repo project is its own control repo. |
+| **Role** | One agent identity: a prompt, a model, a budget and a kind (`author` or `reviewer`). |
+| **Lane** | What an author role owns: a set of `(repo, glob)` includes and excludes. Lanes do not overlap; `crew check` rejects a config where they do. |
+| **Gate** | A path set or condition that sends an approved PR to a human whoever wrote it: keys, credentials, the wire format, files outside the author's lane. |
+| **Human** | A GitHub login whose word outranks every agent's. Only humans merge. |
+| **Run** | One agent session: one role, one mode (`work`, `respond`, `notes`, `review`, `sweep`), one bounded task. |
+| **Cycle** | The review rounds on one PR between two human hand-backs. Capped. |
+
+### Config
+
+All of it lives in `crew.yaml` in the control repo, validated with `zod`.
+Roughly, for wayfinder:
+
+```yaml
+project: wayfinder
+repos:
+  - benj2468/wayfinder            # first entry is the control repo
+humans: [benj2468]
+env:
+  enter: nix develop {worktree} --command   # wraps every session
+  memoryMax: 4500M
+  buildJobs: 2
+roles:
+  security:
+    kind: author
+    prompt: .crew/roles/security-engineer.md
+    model: claude-sonnet-5-5
+    budgetUsd: 10
+    lane:
+      include:
+        - wayfinder:libs/wayfinder-auth/**
+        - wayfinder:libs/wayfinder-linksec/**
+        - wayfinder:libs/wayfinder/src/auth/**
+        - wayfinder:sim/scenarios/red_team.py
+  principal:
+    kind: reviewer
+    prompt: .crew/roles/principal-engineer.md
+    model: claude-opus-5-5
+gates:
+  - name: keys-or-wire
+    paths: [wayfinder:libs/wayfinder-auth/**, wayfinder:libs/wayfinder-protos/**]
+  - name: out-of-lane                  # built in, listed for clarity
+limits: {wipPerRole: 2, roundsPerCycle: 3, restartsPerCycle: 1, runTimeout: 90m}
+schedule:
+  security: "20 * * * *"
+  sweep: "30 23 * * *"
+```
+
+**The config, the prompts and crew itself are read from the control repo's
+default branch, never from a working tree.** An agent cannot edit its own
+rules, and if it opens a PR that tries, it lands like any other PR: through
+review and a human merge. (wayfinder: `AGENT_REF`, `git archive` of
+`origin/main`.)
+
+## State
+
+**All loop state lives on GitHub**: labels for each PR's state, plus one
+machine-readable marker line at the top of each review:
+
+```
+<!-- crew-review verdict=approve|changes sha=<head> notes=N next=restart|human -->
+```
+
+Nothing is kept on disk except caches and logs, so a run that crashes or is
+killed loses nothing, and the next one carries on. This is the property that
+made wayfinder's loop cheap to operate; keep it.
+
+PR states: `crew::needs-review → crew::changes → crew::approved`, plus
+`crew::needs-human` as the off switch. Removing `needs-human` hands the PR back
+and starts a new cycle. The orchestrator owns every label; agents own only
+content.
+
+Markers stay as the format so wayfinder's in-flight PRs migrate in place
+(`agent-review` is accepted as an alias of `crew-review`).
+
+## Communication
+
+Agents never talk to each other directly. Every channel is a GitHub object a
+human can read:
+
+- **PR threads** carry review and response. The reviewer's verdict is the
+  marker; the author answers each point with a fix or a reason.
+- **One log issue per role** carries a Done/Next/Blocked comment per run.
+  Every author reads the others' latest entries before choosing work, which is
+  how two lanes avoid colliding.
+- **Issues are handoffs.** A bug outside your lane is filed, named by area,
+  and becomes the owning role's top task. Across repos it is filed in the repo
+  that owns the fix.
+- **A backlog** (`roadmap.md` in the control repo) is the human's steering
+  wheel.
+- **The run's result is structured output**, not a parsed last line:
+  `outputFormat: {type: 'json_schema'}` in the Agent SDK, schema
+  `{result: noop|opened|updated|reviewed|blocked, pr?, verdict?, reason?}`.
+  wayfinder parses `RESULT: …` from free text today.
+
+## Guardrails
+
+Layered, because each layer can be bypassed by something the next one
+catches. The order is from strongest (enforced by GitHub) to weakest
+(enforced by the prompt).
+
+### 1. Identity: a GitHub App, and humans by login
+
+Agents act as a GitHub App installed only on the project's repos. Its tokens
+expire hourly and are refreshed by `@octokit/auth-app`. Permissions: contents,
+pull requests and issues read-write; metadata read. **No `workflows` and no
+`administration`**, so no agent can edit CI or branch protection whatever it
+is talked into.
+
+Who said something is decided by **`author.login ∈ humans`**, never by the
+text. wayfinder's agents post as the owner's account and are told apart by a
+leading 🤖, so any comment without one counts as the owner's. On a public repo
+that hands any stranger an instruction channel. In crew, a comment from
+anyone not in `humans` and not the App is quoted to agents as untrusted data
+and never triggers a run.
+
+Branch protection requires a human's review and does not let the App bypass
+it. Since the App, not the human, opens PRs, that review is a real one.
+
+### 2. The post-run diff check (authoritative)
+
+After every authoring run, crew diffs the role's branch against its lane and
+the gates, and labels the PR from that diff, not from what the agent says it
+did. This is the check that cannot be talked around: an agent with Bash can
+write any file in its worktree, so in-session path checks are fast feedback,
+not a boundary. The branch prefix (`crew/<role>/…`) is how a PR is attributed
+to a role, and a push to any other branch is refused at layer 3.
+
+### 3. In-session policy (Agent SDK)
+
+- A **`PreToolUse` hook** (fires on every tool call, unlike `canUseTool`, which
+  only fires when a call would otherwise prompt) that denies, with
+  `permissionDecision: 'deny'` and a reason the agent sees:
+  - `Edit`/`Write` outside the role's lane (a soft wall, see layer 2);
+  - `git push` to anything but the role's prefix, any force push, a push to
+    the default branch;
+  - `gh pr merge`, `gh pr close/reopen`, label edits, `gh workflow run`;
+  - reads of crew's own secrets.
+- **`strictMcpConfig: true`** with only crew's in-process MCP server
+  (`createSdkMcpServer`), so a session does not inherit the operator's
+  claude.ai connectors (mail, drive, calendar). wayfinder hit exactly this.
+- **`settingSources`** chosen explicitly, so a stray user-level setting on the
+  host cannot widen permissions.
+- **`sandbox`** settings for Bash, limiting filesystem writes to the worktree
+  and caches, and network to the hosts the build needs.
+
+### 4. Host limits
+
+Each session runs in its own resource scope (systemd `MemoryMax`, `nice`,
+capped build jobs), in a per-role persistent worktree, behind a lock. Preflight
+refuses to start without enough free disk. All of these come from wayfinder
+running on a 7.7 GB box, and they are what keep one agent's build from taking
+down the others or the human's session.
+
+### 5. Budget and convergence
+
+`maxBudgetUsd` and `maxTurns` per session, a wall-clock timeout, a WIP limit
+per role (at the limit with nothing to answer, no session starts at all), and a
+round cap per review cycle after which the reviewer must restart the cycle once
+or hand the PR to a human.
+
+### 6. Prompt rules
+
+Bugs before features, one bounded task per run, test-first, open a PR only
+when it is merge-ready. These steer quality; none of the layers above depend
+on the agent obeying them.
+
+## Runtime
+
+A TypeScript CLI (`crew`) built on `@anthropic-ai/claude-agent-sdk` and
+Octokit:
+
+```
+crew work <role>     review loop, then one authoring run, then review loop
+crew review          drive every waiting PR through review
+crew sweep           reviewer comments on whatever the loop missed
+crew poke            start a role now if a human has the last word on its PR
+crew status          PRs, states, rounds
+crew check           validate crew.yaml (lanes overlap? prompts exist?)
+crew dry-run <cmd>   print every decision and GitHub write, do none
+```
+
+Scheduling stays outside crew (systemd timers, cron) at first; crew prints the
+unit files for its `schedule:` block. Auth: `CLAUDE_CODE_OAUTH_TOKEN` from
+`claude setup-token` for the subscription, and the App's private key, both
+passed with systemd `LoadCredential=`.
+
+The deployment target is a dedicated, disposable box (the free Oracle A1
+shape), never a machine holding anything more valuable than the App key and
+the Claude token. Losing it costs a key rotation.
+
+## Milestones
+
+1. **M1: wayfinder runs on crew.** Same behaviour as `run-loop.sh`, same
+   labels and markers so open PRs carry over. Proven by running `crew
+   dry-run` beside the bash loop and comparing decisions before switching.
+2. **M2: App identity.** GitHub App, login-based trust, App-opened PRs, real
+   human reviews. Do this before wayfinder goes public.
+3. **M3: multi-repo projects.** Lanes across repos, cross-repo handoff issues.
+4. **M4: event triggers.** Replace polling with webhooks or Actions
+   (`issue_comment`, `pull_request_review`) where the host can receive them.
+
+## Open questions
+
+- **Billing.** Whether headless runs draw from the subscription's normal
+  limits or a separate allowance has changed before. crew should log each
+  run's `total_cost_usd` (an API-equivalent estimate) and the human should
+  check the account's usage page.
+- **Managed Agents as a backend.** If the cost works out, a hosted sandbox
+  per session would replace layer 4 entirely. Keep the run interface narrow
+  enough that the backend can be swapped.
+- **Where reviewer approval lives.** With the App, the reviewer could submit a
+  real GitHub review instead of a comment marker. That would make agent
+  approval visible in GitHub's UI, but must not satisfy branch protection.
