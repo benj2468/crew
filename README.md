@@ -12,6 +12,10 @@ npm install
 npm run crew -- check  --root <control-repo> [--config <crew.yaml>]   # validate lanes, prompts, gates
 npm run crew -- status --root <control-repo> [--config <crew.yaml>]   # open agent PRs and their loop state
 npm run crew -- dry-run    review | work <role> | poke                # what the loop would do next; changes nothing
+npm run crew -- work <role> --root <control-repo>                      # review pass, one authoring session, review pass
+npm run crew -- review     --root <control-repo>                      # drive every waiting agent PR through review
+npm run crew -- sweep      --root <control-repo>                      # the reviewer's daily sweep
+npm run crew -- poke       --root <control-repo> [--unit-prefix <p>]  # start <p><role>.service for roles a human is waiting on
 npm run crew -- app create [--name <n>]                               # create crew's GitHub App (once)
 npm run crew -- app check  --root <control-repo>                      # App installed everywhere, permissions exact
 npm run crew -- serve      --root <control-repo> [--port 4177]        # the dashboard, on 127.0.0.1 (design 02)
