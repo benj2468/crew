@@ -11,6 +11,7 @@ when, the guardrails, and the loop's state (kept on GitHub, not on disk).
 npm install
 npm run crew -- check  --root <control-repo> [--config <crew.yaml>]   # validate lanes, prompts, gates
 npm run crew -- status --root <control-repo> [--config <crew.yaml>]   # open agent PRs and their loop state
+npm run crew -- dry-run    review | work <role> | poke                # what the loop would do next; changes nothing
 npm run crew -- app create [--name <n>]                               # create crew's GitHub App (once)
 npm run crew -- app check  --root <control-repo>                      # App installed everywhere, permissions exact
 npm run crew -- serve      --root <control-repo> [--port 4177]        # the dashboard, on 127.0.0.1 (design 02)
@@ -22,7 +23,9 @@ reading its key from `$CREW_APP_DIR` or `~/.config/crew/apps/<slug>/`.
 Without it, crew uses your own `gh` login.
 
 [`examples/wayfinder/crew.yaml`](examples/wayfinder/crew.yaml) describes
-wayfinder's live team. `status` against it matches `run-loop.sh status`.
+wayfinder's live team. `status` against it matches `run-loop.sh status`,
+and `dry-run` matches `DRY_RUN=1 run-loop.sh` for `review`, every `work <role>`
+and `poke`.
 
 ## Background
 

@@ -23,6 +23,16 @@ export interface PrSnapshot {
   reviews: readonly ReviewPost[];
   /** When a human last removed the needs-human label, or null. */
   handbackAt: string | null;
+  /** The head commit. A review marker for any other sha is of an older push. */
+  headSha: string;
+  /** Repo-relative paths the PR changes (empty when not fetched). */
+  files: readonly string[];
+  /**
+   * The newest post by a human or the team (reviews, comments, inline
+   * comments), and whose it was. `human` means the human is waiting on the
+   * agents. Strangers' posts never take the last word.
+   */
+  lastWord: { at: string; trust: "human" | "team" } | null;
 }
 
 /** A PR's position in the review loop. `untracked` means no state label yet. */

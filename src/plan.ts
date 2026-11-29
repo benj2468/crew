@@ -1,0 +1,217 @@
+/**
+ * The loop's decisions, as data: what one `review` or `work <role>` pass
+ * would do next, given the open PRs. Pure, so `crew dry-run` can print it and
+ * the real loop can act on it, and the two cannot disagree.
+ *
+ * It mirrors wayfinder's `run-loop.sh` with `DRY_RUN=1`: each PR advances by
+ * at most one agent session (a review or a response), because what comes
+ * after depends on what that session posts. States the pass itself sets
+ * (adoption, re-queueing, escalation) are carried forward within the pass.
+ */
+import { authors, roleLabelFor, type Config } from "./config.js";
+import { Lanes } from "./lanes.js";
+import { cycleCounts, parseMarker } from "./markers.js";
+import { agentRoleOf, loopState, type LoopState, type PrSnapshot } from "./status.js";
+
+/** A PR, by repo and number. */
+export interface PrRef {
+  repo: string;
+  number: number;
+}
+
+/** One thing a pass would do. */
+export type PlanStep =
+  /** Label a newly seen agent PR as its role's and queue it for review. */
+  | { kind: "adopt"; pr: PrRef; role: string; label: string }
+  /** Put a PR back in the review queue: it has no state, or its head moved past the reviewed commit. */
+  | { kind: "requeue"; pr: PrRef; why: "untracked" | "head-moved"; reviewedSha?: string }
+  /** Stop the loop on a PR and hand it to a human. */
+  | { kind: "escalate"; pr: PrRef; reason: string }
+  /** Run the reviewer on a PR. */
+  | {
+      kind: "review";
+      pr: PrRef;
+      /** The PR's author role. */
+      author: string;
+      /** This review's round in the current cycle, 1-based. */
+      round: number;
+      /** Restarts used in the current cycle. */
+      restarts: number;
+      head: string;
+      /** Changed files outside the author's lane, for the reviewer to judge. */
+      outOfLane: string[];
+      /** Gates the PR's files trip: a human signs off after approval. */
+      gates: string[];
+    }
+  /** Run a PR's author on the reviewer's requested changes. */
+  | { kind: "respond"; pr: PrRef; author: string }
+  /** Run an author role in work mode. `atLimit`: it may only answer the human, not start anything. */
+  | { kind: "work"; role: string; open: number; atLimit: boolean }
+  /** Skip an author's work run: at its WIP limit with nothing of the human's to answer. */
+  | { kind: "idle"; role: string; open: number };
+
+interface Tracked {
+  snap: PrSnapshot;
+  ref: PrRef;
+  role: string;
+  state: LoopState;
+}
+
+/** The agent PRs among `snaps`, each with its role and state, in repo/number order. */
+function trackedPrs(config: Config, snaps: readonly PrSnapshot[]): Tracked[] {
+  const out: Tracked[] = [];
+  for (const snap of snaps) {
+    const role = agentRoleOf(config, snap);
+    if (role === null) continue;
+    out.push({ snap, ref: { repo: snap.repo, number: snap.number }, role, state: loopState(config, snap.labels) });
+  }
+  return out.sort((a, b) => a.ref.repo.localeCompare(b.ref.repo) || a.ref.number - b.ref.number);
+}
+
+/** The newest marker on a PR across every cycle, or null. */
+function lastMarker(config: Config, snap: PrSnapshot) {
+  for (let i = snap.reviews.length - 1; i >= 0; i--) {
+    const m = parseMarker(snap.reviews[i]!.body, config.markerTags);
+    if (m) return m;
+  }
+  return null;
+}
+
+/**
+ * One review pass over every agent PR:
+ *
+ * 1. **Adopt** agent PRs without their role label (→ needs-review).
+ * 2. **Reconcile**: a PR with no state → needs-review; an approved or
+ *    changes PR whose head is not the last reviewed sha → needs-review.
+ * 3. **Advance** each PR one session, bug fixes (`fix…` titles) first:
+ *    needs-review → a review, or escalation past the round cap; changes → the
+ *    author responds. Approved and needs-human PRs wait.
+ */
+export function planReview(config: Config, snaps: readonly PrSnapshot[]): PlanStep[] {
+  const prs = trackedPrs(config, snaps);
+  const steps: PlanStep[] = [];
+
+  for (const p of prs) {
+    const label = roleLabelFor(config, p.role);
+    if (p.snap.labels.includes(label)) continue;
+    steps.push({ kind: "adopt", pr: p.ref, role: p.role, label });
+    p.state = "needs-review";
+  }
+
+  for (const p of prs) {
+    if (p.state === "untracked") {
+      steps.push({ kind: "requeue", pr: p.ref, why: "untracked" });
+      p.state = "needs-review";
+      continue;
+    }
+    if (p.state !== "approved" && p.state !== "changes") continue;
+    const m = lastMarker(config, p.snap);
+    if (m && m.sha !== p.snap.headSha) {
+      steps.push({ kind: "requeue", pr: p.ref, why: "head-moved", reviewedSha: m.sha });
+      p.state = "needs-review";
+    }
+  }
+
+  const lanes = new Lanes(config);
+  const fixFirst = [...prs].sort(
+    (a, b) => Number(!/^fix/.test(a.snap.title)) - Number(!/^fix/.test(b.snap.title)) || a.ref.number - b.ref.number || a.ref.repo.localeCompare(b.ref.repo),
+  );
+  const { roundsPerCycle } = config.limits;
+  for (const p of fixFirst) {
+    if (p.state === "needs-review") {
+      const { rounds, restarts } = cycleCounts(p.snap.reviews, p.snap.handbackAt, config.markerTags);
+      const round = rounds + 1;
+      if (round > roundsPerCycle) {
+        steps.push({ kind: "escalate", pr: p.ref, reason: `it has had ${roundsPerCycle} review rounds` });
+        p.state = "needs-human";
+        continue;
+      }
+      const files = p.snap.files.map((path) => ({ repo: p.snap.repo, path }));
+      steps.push({
+        kind: "review",
+        pr: p.ref,
+        author: p.role,
+        round,
+        restarts,
+        head: p.snap.headSha,
+        outOfLane: lanes.outOfLane(p.role, files).map((f) => f.path),
+        gates: [...new Set(files.flatMap((f) => lanes.gatesFor(f)))],
+      });
+    } else if (p.state === "changes") {
+      steps.push({ kind: "respond", pr: p.ref, author: p.role });
+    }
+  }
+  return steps;
+}
+
+/**
+ * A `work <role>` pass: the review pass, then the role's own work run, unless
+ * it is at its WIP limit with no PR where the human has the last word (a
+ * session could then only conclude it has nothing to do).
+ *
+ * @throws if `role` is not an author role.
+ */
+export function planWork(config: Config, snaps: readonly PrSnapshot[], role: string): PlanStep[] {
+  if (config.roles[role]?.kind !== "author") throw new Error(`${role} is not an author role`);
+  const steps = planReview(config, snaps);
+  const mine = trackedPrs(config, snaps).filter((p) => p.role === role);
+  const open = mine.length;
+  const atLimit = open >= config.limits.wipPerRole;
+  const feedback = mine.some((p) => p.snap.lastWord?.trust === "human");
+  steps.push(atLimit && !feedback ? { kind: "idle", role, open } : { kind: "work", role, open, atLimit });
+  return steps;
+}
+
+/**
+ * The author roles a human is waiting on: each with a PR where the human has
+ * the last word, and the newest such word. `poke` starts a role's run once per
+ * new timestamp.
+ */
+export function feedbackDue(config: Config, snaps: readonly PrSnapshot[]): { role: string; at: string }[] {
+  const newest = new Map<string, string>();
+  for (const p of trackedPrs(config, snaps)) {
+    const w = p.snap.lastWord;
+    if (w?.trust !== "human") continue;
+    const seen = newest.get(p.role);
+    if (seen === undefined || Date.parse(w.at) > Date.parse(seen)) newest.set(p.role, w.at);
+  }
+  return authors(config).flatMap(([role]) => (newest.has(role) ? [{ role, at: newest.get(role)! }] : []));
+}
+
+/** Render steps one per line, PRs as `#n` (or `name#n` in a multi-repo project). */
+export function formatPlan(config: Config, steps: readonly PlanStep[]): string {
+  if (steps.length === 0) return "nothing to do";
+  const multi = config.repos.length > 1;
+  const ref = (r: PrRef) => `${multi ? r.repo.split("/")[1] : ""}#${r.number}`;
+  const title = (role: string) => config.roles[role]?.title ?? role;
+  const reviewer = Object.entries(config.roles).find(([, r]) => r.kind === "reviewer")!;
+  const { roundsPerCycle, restartsPerCycle, wipPerRole } = config.limits;
+  return steps
+    .map((s) => {
+      switch (s.kind) {
+        case "adopt":
+          return `${ref(s.pr)} adopt as ${title(s.role)}: add ${s.label}, → needs-review`;
+        case "requeue":
+          return s.why === "untracked"
+            ? `${ref(s.pr)} requeue: no state label, → needs-review`
+            : `${ref(s.pr)} requeue: head moved past reviewed ${s.reviewedSha!.slice(0, 7)}, → needs-review`;
+        case "escalate":
+          return `${ref(s.pr)} escalate to a human: ${s.reason}`;
+        case "review": {
+          let line =
+            `${ref(s.pr)} review by ${title(reviewer[0])}: ${title(s.author)}'s PR, round ${s.round}/${roundsPerCycle}, ` +
+            `restarts ${s.restarts}/${restartsPerCycle}, head ${s.head.slice(0, 7)}`;
+          if (s.outOfLane.length) line += `; out of lane: ${s.outOfLane.join(", ")}`;
+          if (s.gates.length) line += `; gates: ${s.gates.join(", ")}`;
+          return line;
+        }
+        case "respond":
+          return `${ref(s.pr)} respond by ${title(s.author)}`;
+        case "work":
+          return `work by ${title(s.role)}: ${s.open}/${wipPerRole} open${s.atLimit ? ", at the limit: may only answer the human" : ""}`;
+        case "idle":
+          return `skip ${title(s.role)}: at the WIP limit (${s.open}/${wipPerRole}) with nothing of the human's to answer`;
+      }
+    })
+    .join("\n");
+}

@@ -21,6 +21,7 @@ import { checkProject } from "./check.js";
 import { parseConfig, type Config, type RepoPath } from "./config.js";
 import { permissionProblems } from "./appauth.js";
 import { configAccess, fetchSnapshots, operatorOctokit, type GitHubAccess } from "./github.js";
+import { feedbackDue, formatPlan, planReview, planWork } from "./plan.js";
 import { computeStatus, formatStatus } from "./status.js";
 
 const USAGE = `usage: crew <command> [options]
@@ -28,6 +29,8 @@ const USAGE = `usage: crew <command> [options]
 commands:
   check    validate crew.yaml against the project's files
   status   list open agent PRs with their loop state
+  dry-run review | work <role> | poke
+           what that pass would do next; reads GitHub, changes nothing
   app create [--name <n>] [--org <o>] [--port 3999] [--dir <d>]
            create crew's GitHub App (manifest flow); saves its key under --dir
   app check
@@ -106,6 +109,29 @@ async function cmdAppCheck(config: Config): Promise<number> {
 async function cmdStatus(config: Config): Promise<number> {
   const snaps = await fetchSnapshots(await access(config), config);
   console.log(formatStatus(config, computeStatus(config, snaps)));
+  return 0;
+}
+
+/**
+ * `crew dry-run`: the decisions a `review`, `work <role>` or `poke` pass would
+ * make now, printed instead of acted on. Each PR advances by at most one
+ * session, as wayfinder's `DRY_RUN=1 run-loop.sh` does.
+ */
+async function cmdDryRun(config: Config, args: string[]): Promise<number> {
+  const [mode, role] = args;
+  if (mode !== "review" && mode !== "work" && mode !== "poke") fail(`usage: crew dry-run review | work <role> | poke`);
+  if (mode === "work" && config.roles[role ?? ""]?.kind !== "author") {
+    const names = Object.entries(config.roles).filter(([, r]) => r.kind === "author").map(([n]) => n);
+    fail(`crew dry-run work <role>: one of ${names.join(", ")}`);
+  }
+  const snaps = await fetchSnapshots(await access(config), config);
+  if (mode === "poke") {
+    const due = feedbackDue(config, snaps);
+    if (due.length === 0) console.log("no role has a human's comment to answer");
+    for (const d of due) console.log(`${config.roles[d.role]?.title ?? d.role}: a human has the last word (newest ${d.at})`);
+    return 0;
+  }
+  console.log(formatPlan(config, mode === "work" ? planWork(config, snaps, role!) : planReview(config, snaps)));
   return 0;
 }
 
@@ -258,6 +284,8 @@ async function main(argv: string[]): Promise<number> {
       return cmdCheck(root, config, values.checkout);
     case "status":
       return cmdStatus(config);
+    case "dry-run":
+      return cmdDryRun(config, positionals.slice(1));
     default:
       fail(`unknown command "${cmd}"\n${USAGE}`);
   }

@@ -19,6 +19,7 @@ labels:
   approved: agent::approved
   needsHuman: needs-ben
   log: agent-log
+  role: "agent::{role}"
 markerTags: [agent-review]
 env:
   enter: "nix develop {worktree} --command"

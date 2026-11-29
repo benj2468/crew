@@ -14,6 +14,15 @@ import { installationsFor, loadAppCredentials, resolveAppDir, type AppCredential
 import type { Config } from "./config.js";
 import type { ReviewPost } from "./markers.js";
 import { agentRoleOf, type PrSnapshot } from "./status.js";
+import { classifyPost } from "./trust.js";
+
+/** Per-PR reads beyond reviews, comments and events, which only the loop needs. */
+export interface SnapshotExtras {
+  /** Inline review comments (`pulls.listReviewComments`). */
+  reviewComments?: readonly RawPost[];
+  /** The PR's changed file paths. */
+  files?: readonly string[];
+}
 
 /** The fields of a REST pull request that crew reads. */
 export interface RawPull {
@@ -22,7 +31,7 @@ export interface RawPull {
   /** Who opened it; null for a deleted account. */
   user: { login: string } | null;
   /** `repo` is null when the head repository (a fork) has been deleted. */
-  head: { ref: string; repo: { full_name: string } | null };
+  head: { ref: string; sha: string; repo: { full_name: string } | null };
   labels: { name?: string }[];
 }
 
@@ -53,6 +62,8 @@ export interface RawEvent {
  *   them forge a verdict.
  * - `handbackAt` is the latest removal of the needs-human label by a login in
  *   `humans`; the orchestrator, or an agent, removing it is not a hand-back.
+ * - `lastWord` is the newest non-empty post by a human or the team across
+ *   reviews, comments and inline comments, classified by `classifyPost`.
  */
 export function toSnapshot(
   config: Config,
@@ -61,6 +72,7 @@ export function toSnapshot(
   reviews: readonly RawPost[],
   comments: readonly RawPost[],
   events: readonly RawEvent[],
+  extras: SnapshotExtras = {},
 ): PrSnapshot {
   const trusted = new Set([...config.humans, ...config.agentLogins]);
   const humans = new Set(config.humans);
@@ -87,6 +99,19 @@ export function toSnapshot(
     }
   }
 
+  let lastWord: PrSnapshot["lastWord"] = null;
+  const all: [RawPost, string | null | undefined][] = [
+    ...reviews.map((r): [RawPost, string | null | undefined] => [r, r.submitted_at]),
+    ...comments.map((c): [RawPost, string | undefined] => [c, c.created_at]),
+    ...(extras.reviewComments ?? []).map((c): [RawPost, string | undefined] => [c, c.created_at]),
+  ];
+  for (const [post, at] of all) {
+    if (!at || !post.body) continue;
+    const trust = classifyPost(config, post.user?.login, post.body);
+    if (trust === "untrusted") continue;
+    if (lastWord === null || Date.parse(at) > Date.parse(lastWord.at)) lastWord = { at, trust };
+  }
+
   return {
     repo,
     number: pull.number,
@@ -98,6 +123,9 @@ export function toSnapshot(
     labels: pull.labels.flatMap((l) => (l.name ? [l.name] : [])),
     reviews: posts,
     handbackAt,
+    headSha: pull.head.sha,
+    files: [...(extras.files ?? [])],
+    lastWord,
   };
 }
 
@@ -207,12 +235,17 @@ export async function fetchSnapshots(access: GitHubAccess, config: Config): Prom
     const snaps = await Promise.all(
       agentPulls.map(async (p) => {
         const q = { owner, repo: name, per_page: 100 };
-        const [reviews, comments, events] = await Promise.all([
+        const [reviews, comments, events, reviewComments, files] = await Promise.all([
           octokit.paginate(octokit.rest.pulls.listReviews, { ...q, pull_number: p.number }),
           octokit.paginate(octokit.rest.issues.listComments, { ...q, issue_number: p.number }),
           octokit.paginate(octokit.rest.issues.listEventsForTimeline, { ...q, issue_number: p.number }),
+          octokit.paginate(octokit.rest.pulls.listReviewComments, { ...q, pull_number: p.number }),
+          octokit.paginate(octokit.rest.pulls.listFiles, { ...q, pull_number: p.number }),
         ]);
-        return toSnapshot(config, repo, p, reviews, comments, events as RawEvent[]);
+        return toSnapshot(config, repo, p, reviews, comments, events as RawEvent[], {
+          reviewComments,
+          files: files.map((f) => f.filename),
+        });
       }),
     );
     out.push(...snaps);

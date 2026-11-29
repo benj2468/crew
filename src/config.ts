@@ -111,6 +111,8 @@ export const ConfigSchema = z.object({
       approved: z.string().default("crew::approved"),
       needsHuman: z.string().default("crew::needs-human"),
       log: z.string().default("crew::log"),
+      /** The label that marks a PR as a role's; must contain `{role}`. */
+      role: z.string().includes("{role}", { message: "labels.role must contain {role}" }).default("crew::{role}"),
     })
     .default({
       needsReview: "crew::needs-review",
@@ -118,6 +120,7 @@ export const ConfigSchema = z.object({
       approved: "crew::approved",
       needsHuman: "crew::needs-human",
       log: "crew::log",
+      role: "crew::{role}",
     }),
   /** HTML-comment tags a review marker may use (`<!-- <tag> verdict=… -->`). */
   markerTags: z.array(z.string().regex(/^[a-z][a-z0-9-]*$/)).min(1).default(["crew-review"]),
@@ -271,4 +274,9 @@ export function promptFiles(config: Config, role: string): PromptFile[] {
 /** The branch prefix for one role, e.g. `crew/security/`. */
 export function branchPrefixFor(config: Config, role: string): string {
   return config.branchPrefix.replaceAll("{role}", role);
+}
+
+/** The label that marks a PR as `role`'s, e.g. `crew::security`. */
+export function roleLabelFor(config: Config, role: string): string {
+  return config.labels.role.replaceAll("{role}", role);
 }

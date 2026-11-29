@@ -19,7 +19,7 @@ function pr(over: Partial<PrSnapshot>): PrSnapshot {
     labels: ["crew::backend", L.needsReview],
     reviews: [],
     handbackAt: null,
-    headSha: "head1",
+    headSha: "beef01",
     files: ["server/a.rs"],
     lastWord: null,
     ...over,
@@ -47,32 +47,32 @@ describe("planReview", () => {
   });
 
   it("counts rounds in the current cycle", () => {
-    const steps = planReview(c, [pr({ reviews: [marker("2026-11-01T00:00:00Z", "verdict=changes sha=old")] })]);
-    expect(steps).toEqual([expect.objectContaining({ kind: "review", round: 2, restarts: 0, head: "head1" })]);
+    const steps = planReview(c, [pr({ reviews: [marker("2026-11-01T00:00:00Z", "verdict=changes sha=cafe00")] })]);
+    expect(steps).toEqual([expect.objectContaining({ kind: "review", round: 2, restarts: 0, head: "beef01" })]);
   });
 
   it("starts a fresh cycle after a hand-back", () => {
-    const reviews = [1, 2, 3].map((d) => marker(`2026-11-0${d}T00:00:00Z`, "verdict=changes sha=old"));
+    const reviews = [1, 2, 3].map((d) => marker(`2026-11-0${d}T00:00:00Z`, "verdict=changes sha=cafe00"));
     const steps = planReview(c, [pr({ reviews, handbackAt: "2026-11-04T00:00:00Z" })]);
     expect(steps).toEqual([expect.objectContaining({ kind: "review", round: 1 })]);
   });
 
   it("escalates instead of reviewing past the round cap", () => {
-    const reviews = [1, 2, 3].map((d) => marker(`2026-11-0${d}T00:00:00Z`, "verdict=changes sha=old"));
+    const reviews = [1, 2, 3].map((d) => marker(`2026-11-0${d}T00:00:00Z`, "verdict=changes sha=cafe00"));
     const steps = planReview(c, [pr({ reviews })]);
     expect(steps).toEqual([{ kind: "escalate", pr: { repo: "acme/app", number: 1 }, reason: "it has had 3 review rounds" }]);
   });
 
   it("hands a changes-requested PR to its author", () => {
     const steps = planReview(c, [
-      pr({ labels: ["crew::backend", L.changes], reviews: [marker("2026-11-01T00:00:00Z", "verdict=changes sha=head1")] }),
+      pr({ labels: ["crew::backend", L.changes], reviews: [marker("2026-11-01T00:00:00Z", "verdict=changes sha=beef01")] }),
     ]);
     expect(steps).toEqual([{ kind: "respond", pr: { repo: "acme/app", number: 1 }, author: "backend" }]);
   });
 
   it("leaves an approved PR alone while its head is the reviewed commit", () => {
     const steps = planReview(c, [
-      pr({ labels: ["crew::backend", L.approved], reviews: [marker("2026-11-01T00:00:00Z", "verdict=approve sha=head1")] }),
+      pr({ labels: ["crew::backend", L.approved], reviews: [marker("2026-11-01T00:00:00Z", "verdict=approve sha=beef01")] }),
     ]);
     expect(steps).toEqual([]);
   });
@@ -80,16 +80,16 @@ describe("planReview", () => {
   it("re-queues an approved or changes PR whose head moved past the reviewed commit", () => {
     for (const label of [L.approved, L.changes]) {
       const steps = planReview(c, [
-        pr({ labels: ["crew::backend", label], reviews: [marker("2026-11-01T00:00:00Z", "verdict=approve sha=old")] }),
+        pr({ labels: ["crew::backend", label], reviews: [marker("2026-11-01T00:00:00Z", "verdict=approve sha=cafe00")] }),
       ]);
-      expect(steps[0]).toEqual({ kind: "requeue", pr: { repo: "acme/app", number: 1 }, why: "head-moved", reviewedSha: "old" });
+      expect(steps[0]).toEqual({ kind: "requeue", pr: { repo: "acme/app", number: 1 }, why: "head-moved", reviewedSha: "cafe00" });
       expect(steps[1]).toMatchObject({ kind: "review", round: 2 });
     }
   });
 
   it("does not touch a PR waiting on a human, even if its head moved", () => {
     const steps = planReview(c, [
-      pr({ labels: ["crew::backend", L.approved, L.needsHuman], reviews: [marker("2026-11-01T00:00:00Z", "verdict=approve sha=old")] }),
+      pr({ labels: ["crew::backend", L.approved, L.needsHuman], reviews: [marker("2026-11-01T00:00:00Z", "verdict=approve sha=cafe00")] }),
     ]);
     expect(steps).toEqual([]);
   });
@@ -119,7 +119,7 @@ describe("planReview", () => {
 
 describe("planWork", () => {
   it("runs the role after the review pass when it is under its WIP limit", () => {
-    const steps = planWork(c, [pr({ labels: ["crew::backend", L.approved], reviews: [marker("2026-11-01T00:00:00Z", "verdict=approve sha=head1")] })], "backend");
+    const steps = planWork(c, [pr({ labels: ["crew::backend", L.approved], reviews: [marker("2026-11-01T00:00:00Z", "verdict=approve sha=beef01")] })], "backend");
     expect(steps).toEqual([{ kind: "work", role: "backend", open: 1, atLimit: false }]);
   });
 
@@ -163,7 +163,7 @@ describe("formatPlan", () => {
   it("says what would happen, one line per step", () => {
     const out = formatPlan(c, [
       { kind: "adopt", pr: { repo: "acme/app", number: 1 }, role: "backend", label: "crew::backend" },
-      { kind: "review", pr: { repo: "acme/app", number: 1 }, author: "backend", round: 1, restarts: 0, head: "head1", outOfLane: ["README.md"], gates: [] },
+      { kind: "review", pr: { repo: "acme/app", number: 1 }, author: "backend", round: 1, restarts: 0, head: "beef01", outOfLane: ["README.md"], gates: [] },
       { kind: "idle", role: "backend", open: 2 },
     ]);
     const lines = out.split("\n");
