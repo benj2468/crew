@@ -119,7 +119,15 @@ function checkPush(ctx: PolicyContext, segment: string): string | null {
   const prefix = branchPrefixFor(ctx.config, ctx.role);
   const args = m[1]!.split(/\s+/).filter(Boolean).map((a) => a.replace(/^['"]|['"]$/g, ""));
   const positional: string[] = [];
-  for (const a of args) {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    // A redirection (`2>&1`, `> log`, `2>/dev/null`) is the shell's, not a
+    // refspec. A bare operator (`>`, `2>`) takes the next word as its target.
+    // `&` splits segments, so `2>&1` arrives here as a bare `2>`.
+    if (/^\d*[<>]/.test(a)) {
+      if (/^\d*[<>]{1,2}$/.test(a)) i++;
+      continue;
+    }
     if (/^--(force|force-with-lease|force-if-includes|delete|mirror|all|prune)(=|$)/.test(a) || /^-[a-zA-Z]*[fd]/.test(a) && !a.startsWith("--")) {
       return `git push ${a} is not allowed: agents push only fast-forwards of their own ${prefix}* branches.`;
     }
