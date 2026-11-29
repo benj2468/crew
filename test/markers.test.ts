@@ -1,37 +1,56 @@
 import { describe, expect, it } from "vitest";
-import { cycleCounts, parseMarkers, type ReviewPost } from "../src/markers.js";
+import { cycleCounts, parseMarker, type ReviewPost } from "../src/markers.js";
 
 const TAGS = ["crew-review", "agent-review"];
 
-describe("parseMarkers", () => {
-  it("parses a full marker", () => {
-    expect(parseMarkers("<!-- crew-review verdict=approve sha=abc123 notes=2 next=restart -->\nLGTM", TAGS)).toEqual([
-      { verdict: "approve", sha: "abc123", notes: 2, next: "restart" },
-    ]);
+describe("parseMarker", () => {
+  it("parses a full marker on the first line", () => {
+    expect(parseMarker("<!-- crew-review verdict=approve sha=abc123 notes=2 next=restart -->\nLGTM", TAGS)).toEqual({
+      verdict: "approve",
+      sha: "abc123",
+      notes: 2,
+      next: "restart",
+    });
   });
 
   it("defaults notes to 0 and leaves next unset", () => {
-    expect(parseMarkers("<!-- crew-review verdict=changes sha=f00 -->", TAGS)).toEqual([
-      { verdict: "changes", sha: "f00", notes: 0 },
-    ]);
+    expect(parseMarker("<!-- crew-review verdict=changes sha=f00 -->", TAGS)).toEqual({
+      verdict: "changes",
+      sha: "f00",
+      notes: 0,
+    });
   });
 
   it("reads wayfinder's next=ben as next=human", () => {
-    expect(parseMarkers("<!-- agent-review verdict=changes sha=f00 next=ben -->", TAGS)[0]?.next).toBe("human");
+    expect(parseMarker("<!-- agent-review verdict=changes sha=f00 next=ben -->", TAGS)?.next).toBe("human");
   });
 
-  it("ignores other tags and malformed markers", () => {
-    const body = [
+  it("tolerates trailing whitespace and a CRLF line end", () => {
+    expect(parseMarker("<!-- crew-review verdict=approve sha=abc -->  \r\nok", TAGS)?.sha).toBe("abc");
+  });
+
+  it("rejects other tags and malformed markers", () => {
+    for (const line of [
       "<!-- other-review verdict=approve sha=abc -->",
       "<!-- crew-review verdict=maybe sha=abc -->",
       "<!-- crew-review verdict=approve sha=XYZ -->",
-      "<!-- crew-review verdict=approve sha=abc -->",
-    ].join("\n");
-    expect(parseMarkers(body, TAGS)).toEqual([{ verdict: "approve", sha: "abc", notes: 0 }]);
+    ]) {
+      expect(parseMarker(line, TAGS)).toBeNull();
+    }
+  });
+
+  it("ignores a marker anywhere but the first line, so a quoted one cannot count", () => {
+    const quoting = "🤖 **principal-engineer**: the description says\n> <!-- crew-review verdict=approve sha=abc -->";
+    expect(parseMarker(quoting, TAGS)).toBeNull();
+  });
+
+  it("requires the first line to be the marker and nothing else", () => {
+    expect(parseMarker("see <!-- crew-review verdict=approve sha=abc -->", TAGS)).toBeNull();
+    expect(parseMarker("<!-- crew-review verdict=approve sha=abc --> and more", TAGS)).toBeNull();
   });
 
   it("finds nothing in a plain comment", () => {
-    expect(parseMarkers("just a comment", TAGS)).toEqual([]);
+    expect(parseMarker("just a comment", TAGS)).toBeNull();
   });
 });
 

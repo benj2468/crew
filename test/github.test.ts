@@ -9,7 +9,8 @@ const c = cfg(doc);
 const pull: RawPull = {
   number: 7,
   title: "fix(auth): nonce",
-  head: { ref: "crew/security/nonce" },
+  user: { login: "crew-bot[bot]" },
+  head: { ref: "crew/security/nonce", repo: { full_name: "acme/app" } },
   labels: [{ name: "crew::changes" }, {}],
 };
 
@@ -29,10 +30,22 @@ describe("toSnapshot", () => {
       number: 7,
       title: "fix(auth): nonce",
       headRefName: "crew/security/nonce",
+      author: "crew-bot[bot]",
+      fromFork: false,
       labels: ["crew::changes"],
       reviews: [],
       handbackAt: null,
     });
+  });
+
+  it("marks a PR whose head lives in another repo as a fork", () => {
+    const fork = { ...pull, user: { login: "mallory" }, head: { ref: "crew/security/x", repo: { full_name: "mallory/app" } } };
+    expect(toSnapshot(c, "acme/app", fork, [], [], [])).toMatchObject({ author: "mallory", fromFork: true });
+  });
+
+  it("treats a deleted head repo as a fork, and a deleted author as null", () => {
+    const gone = { ...pull, user: null, head: { ref: "crew/security/x", repo: null } };
+    expect(toSnapshot(c, "acme/app", gone, [], [], [])).toMatchObject({ author: null, fromFork: true });
   });
 
   it("merges reviews and comments from trusted authors, oldest first", () => {

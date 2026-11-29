@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeStatus, formatStatus, loopState, roleOfBranch, type PrSnapshot } from "../src/status.js";
+import { agentRoleOf, computeStatus, formatStatus, loopState, roleOfBranch, type PrSnapshot } from "../src/status.js";
 import { baseDoc, cfg } from "./fixtures.js";
 
 const c = cfg();
@@ -11,6 +11,8 @@ function pr(over: Partial<PrSnapshot>): PrSnapshot {
     number: 1,
     title: "feat: thing",
     headRefName: "crew/backend/thing",
+    author: "alice",
+    fromFork: false,
     labels: [],
     reviews: [],
     handbackAt: null,
@@ -37,6 +39,34 @@ describe("roleOfBranch", () => {
   });
 });
 
+describe("agentRoleOf", () => {
+  const withBot = (() => {
+    const doc = baseDoc();
+    doc.agentLogins = ["crew-bot[bot]"];
+    return cfg(doc);
+  })();
+
+  it("attributes a role branch opened by a human or the team", () => {
+    expect(agentRoleOf(withBot, pr({ author: "alice" }))).toBe("backend");
+    expect(agentRoleOf(withBot, pr({ author: "crew-bot[bot]" }))).toBe("backend");
+  });
+
+  it("rejects a fork PR on a role branch, whoever opened it", () => {
+    expect(agentRoleOf(withBot, pr({ fromFork: true, author: "mallory" }))).toBeNull();
+    expect(agentRoleOf(withBot, pr({ fromFork: true, author: "alice" }))).toBeNull();
+  });
+
+  it("rejects a role branch opened by anyone else, or by a deleted account", () => {
+    expect(agentRoleOf(withBot, pr({ author: "mallory" }))).toBeNull();
+    expect(agentRoleOf(withBot, pr({ author: "crew-bot" }))).toBeNull();
+    expect(agentRoleOf(withBot, pr({ author: null }))).toBeNull();
+  });
+
+  it("still requires a role's branch", () => {
+    expect(agentRoleOf(withBot, pr({ headRefName: "feature/x" }))).toBeNull();
+  });
+});
+
 describe("loopState", () => {
   it("is untracked with no state label", () => {
     expect(loopState(c, ["type::bug"])).toBe("untracked");
@@ -55,10 +85,12 @@ describe("loopState", () => {
 });
 
 describe("computeStatus", () => {
-  it("drops non-agent PRs and sorts the rest", () => {
+  it("drops non-agent PRs, forks and strangers' PRs, and sorts the rest", () => {
     const rows = computeStatus(c, [
       pr({ number: 9, headRefName: "crew/security/a" }),
       pr({ number: 3, headRefName: "human/branch" }),
+      pr({ number: 5, fromFork: true, author: "mallory" }),
+      pr({ number: 6, author: "mallory" }),
       pr({ number: 4 }),
     ]);
     expect(rows.map((r) => [r.number, r.role])).toEqual([

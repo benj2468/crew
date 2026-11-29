@@ -17,7 +17,10 @@ import { roleOfBranch, type PrSnapshot } from "./status.js";
 export interface RawPull {
   number: number;
   title: string;
-  head: { ref: string };
+  /** Who opened it; null for a deleted account. */
+  user: { login: string } | null;
+  /** `repo` is null when the head repository (a fork) has been deleted. */
+  head: { ref: string; repo: { full_name: string } | null };
   labels: { name?: string }[];
 }
 
@@ -87,6 +90,8 @@ export function toSnapshot(
     number: pull.number,
     title: pull.title,
     headRefName: pull.head.ref,
+    author: null, // stub: not yet read from the pull
+    fromFork: false, // stub
     labels: pull.labels.flatMap((l) => (l.name ? [l.name] : [])),
     reviews: posts,
     handbackAt,
