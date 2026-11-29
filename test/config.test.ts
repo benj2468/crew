@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { stringify } from "yaml";
-import { authors, branchPrefixFor, parseConfig, parsePathspec } from "../src/config.js";
+import { authors, branchPrefixFor, parseConfig, parsePathspec, promptFiles } from "../src/config.js";
 import { baseDoc, cfg } from "./fixtures.js";
 
 function errorsOf(doc: Record<string, any>): string[] {
@@ -95,5 +95,32 @@ describe("helpers", () => {
     const doc = baseDoc();
     doc.branchPrefix = "agent/{role}/";
     expect(branchPrefixFor(cfg(doc), "security")).toBe("agent/security/");
+  });
+});
+
+describe("prompts", () => {
+  it("defaults to no shared preamble", () => {
+    expect(cfg().prompts).toEqual({});
+    expect(promptFiles(cfg(), "backend")).toEqual([{ part: "role", path: "agents/backend.md" }]);
+  });
+
+  it("composes preamble, author preamble, then the role file", () => {
+    const doc = baseDoc();
+    doc.prompts = { preamble: "agents/rules.md", authorPreamble: "agents/author.md" };
+    const c = cfg(doc);
+    expect(promptFiles(c, "backend")).toEqual([
+      { part: "preamble", path: "agents/rules.md" },
+      { part: "authorPreamble", path: "agents/author.md" },
+      { part: "role", path: "agents/backend.md" },
+    ]);
+    // The author preamble is for authors only.
+    expect(promptFiles(c, "principal")).toEqual([
+      { part: "preamble", path: "agents/rules.md" },
+      { part: "role", path: "agents/principal.md" },
+    ]);
+  });
+
+  it("throws for an unknown role", () => {
+    expect(() => promptFiles(cfg(), "nobody")).toThrow(/nobody/);
   });
 });

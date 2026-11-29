@@ -48,3 +48,13 @@ describe("checkProject", () => {
     expect(checkProject(cfg(doc), view(FILES, { unchecked: ["acme/infra"] }))).toEqual([]);
   });
 });
+
+describe("checkProject: shared preambles", () => {
+  it("errors on a preamble file that does not exist", () => {
+    const doc = baseDoc();
+    doc.prompts = { preamble: "agents/rules.md", authorPreamble: "agents/author.md" };
+    const exists = (f: string) => PROMPTS.has(f) || f === "agents/rules.md";
+    const probs = checkProject(cfg(doc), view(FILES, { fileExists: exists }));
+    expect(probs).toEqual([{ level: "error", message: expect.stringMatching(/authorPreamble.*agents\/author\.md/) }]);
+  });
+});

@@ -121,6 +121,12 @@ export const ConfigSchema = z.object({
    * that name it to overlap there.
    */
   shared: z.array(z.string()).default([]),
+  /**
+   * Prompt files every session reads before its role's own prompt, relative
+   * to the control repo's root: `preamble` for every role, `authorPreamble`
+   * for authors only (wayfinder: `rules.md`, then `author.md`).
+   */
+  prompts: z.object({ preamble: z.string().optional(), authorPreamble: z.string().optional() }).default({}),
   roles: z.record(roleName, z.discriminatedUnion("kind", [author, reviewer])),
   /** Path sets that send an approved PR to a human whoever wrote it. */
   gates: z.array(z.object({ name: z.string().min(1), paths: z.array(z.string()).min(1) })).default([]),
@@ -224,6 +230,25 @@ export function parsePathspec(spec: string, repos: readonly string[]): Pathspec 
 /** The author roles, in declaration order. */
 export function authors(config: Config): [string, AuthorRole][] {
   return Object.entries(config.roles).filter((e): e is [string, AuthorRole] => e[1].kind === "author");
+}
+
+/** One file of a role's effective prompt. */
+export interface PromptFile {
+  /** Which part of the prompt it is: shared preamble, the authors' preamble, or the role's own file. */
+  part: "preamble" | "authorPreamble" | "role";
+  /** Relative to the control repo's root. */
+  path: string;
+}
+
+/**
+ * The files a role's session prompt is made of, in the order they are
+ * concatenated: `prompts.preamble`, then `prompts.authorPreamble` for an
+ * author, then the role's own prompt.
+ *
+ * @throws if `role` is not in the config.
+ */
+export function promptFiles(config: Config, role: string): PromptFile[] {
+  throw new Error("not implemented");
 }
 
 /** The branch prefix for one role, e.g. `crew/security/`. */
