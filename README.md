@@ -5,6 +5,20 @@ Each agent owns a lane of the code, a reviewer agent drives every pull request t
 a verdict, and a human signs off and merges. crew is the orchestrator: who runs
 when, the guardrails, and the loop's state (kept on GitHub, not on disk).
 
+## Use
+
+```bash
+npm install
+npm run crew -- check  --root <control-repo> [--config <crew.yaml>]   # validate lanes, prompts, gates
+npm run crew -- status --root <control-repo> [--config <crew.yaml>]   # open agent PRs and their loop state
+npm test
+```
+
+[`examples/wayfinder/crew.yaml`](examples/wayfinder/crew.yaml) describes
+wayfinder's live team. `status` against it matches `run-loop.sh status`.
+
+## Background
+
 Extracted from the agent team that runs on
 [wayfinder](https://github.com/benj2468/wayfinder). Status: design. Start with
 [`docs/design/01-architecture.md`](docs/design/01-architecture.md).
