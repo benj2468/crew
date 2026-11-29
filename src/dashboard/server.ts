@@ -10,28 +10,25 @@
 import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { checkProject, type Problem } from "../check.js";
-import { parseConfig, type Config } from "../config.js";
-import type { PrStatus } from "../status.js";
+import { parseConfig, promptFiles, type Config } from "../config.js";
 import { checkPost, checkRequest, newCsrfToken } from "./csrf.js";
 import { parseRoleForm, roleEditFrom, type RoleEdit } from "./edit.js";
+import type { GhData } from "./ghdata.js";
+import { homePage, rolePage } from "./home.js";
 import { raw, type SafeHtml } from "./html.js";
 import { ownershipView } from "./lanesview.js";
+import { agentCards, buildAttention, buildFeed, configNotes, roleReport, type OverviewInput } from "./overview.js";
 import {
+  configPage,
   editorPage,
-  errorBody,
   lanesPage,
-  layout,
   proposalPage,
   proposalsPage,
   prsPage,
-  rolePage,
   runPage,
   runsPage,
-  teamPage,
   transcriptPage,
-  type Chrome,
   type RecordedProposal,
-  type StatusState,
 } from "./pages.js";
 import { previewEdit, type ProjectSnapshot } from "./preview.js";
 import { GitRef, type RefInfo } from "./project.js";
@@ -40,6 +37,8 @@ import type { RunSource } from "./runs.js";
 import { agentToRole, roleStats } from "./stats.js";
 import { STYLE } from "./style.js";
 import { parseTranscript } from "./transcript.js";
+import { errorBody, layout, type Chrome, type GhState } from "./ui.js";
+import { visit } from "./visit.js";
 
 /** How `crew serve` was asked to run. */
 export interface DashboardOptions {
@@ -52,18 +51,21 @@ export interface DashboardOptions {
   /** Otherwise, the config's path in the control repo, if `--config` named one inside it. */
   configPath?: string;
   runs: RunSource;
-  /** Reads the PR pipeline from GitHub. Injected so the server never constructs credentials itself. */
-  fetchStatus: (config: Config) => Promise<PrStatus[]>;
+  /** Reads GitHub for the overview. Injected so the server never constructs credentials itself. */
+  fetchGh: (config: Config, now: Date) => Promise<GhData>;
   /** For request lines; never given bodies, headers or credentials. */
   log: (line: string) => void;
 }
 
 /** Bytes a POST body may have. */
 export const MAX_BODY = 1 << 20;
-/** How long PR state is served before a re-read. */
-export const STATUS_TTL_MS = 60_000;
-/** The window the team and role pages summarise. */
-const DAYS = 7;
+/** GitHub data younger than this is served without a re-read. */
+export const GH_TTL_MS = 45_000;
+/** How long a page waits for GitHub before answering from the cache. */
+export const GH_WAIT_MS = 6_000;
+/** The home page reloads itself this often, in seconds. */
+const HOME_REFRESH_S = 60;
+const WEEK_MS = 7 * 86_400_000;
 
 type Loaded =
   | { ok: true; info: RefInfo; snap: ProjectSnapshot; problems: Problem[]; owned: Map<string, number> }
@@ -84,7 +86,7 @@ export function createDashboard(opts: DashboardOptions): Server {
   const git = new GitRef(opts.root, opts.ref);
   const proposals: RecordedProposal[] = [];
   let cache: { key: string; loaded: Loaded } | undefined;
-  let status: { key: string; state: StatusState; inflight?: Promise<void> } | undefined;
+  let gh: { key: string; state: GhState; inflight?: Promise<void> } | undefined;
 
   const load = (): Loaded => {
     const info = git.info();
@@ -123,51 +125,47 @@ export function createDashboard(opts: DashboardOptions): Server {
     return { ok: true, info, snap, problems, owned };
   };
 
-  /** Current PR state; starts a background refresh when stale. `wait` waits for it. */
-  const prState = async (config: Config, key: string, opt: { wait: boolean; force: boolean }): Promise<StatusState> => {
-    if (status?.key !== key) status = { key, state: { loading: false } };
-    const s = status;
-    const stale = !s.state.fetchedAt || Date.now() - Date.parse(s.state.fetchedAt) > STATUS_TTL_MS || opt.force;
-    if (stale && !s.inflight) {
-      s.state = { ...s.state, loading: true };
-      s.inflight = opts
-        .fetchStatus(config)
+  /**
+   * GitHub data for this request. Re-reads when older than {@link GH_TTL_MS},
+   * waits up to {@link GH_WAIT_MS} for the read, and otherwise answers with
+   * what it has (the page says how old); the read carries on for the next load.
+   */
+  const ghState = async (config: Config, key: string, force = false): Promise<GhState> => {
+    if (gh?.key !== key) gh = { key, state: gh?.state ?? {} };
+    const g = gh;
+    const age = g.state.data ? Date.now() - Date.parse(g.state.data.fetchedAt) : Infinity;
+    if ((age > GH_TTL_MS || force) && !g.inflight) {
+      g.inflight = opts
+        .fetchGh(config, new Date())
         .then(
-          (rows) => {
-            s.state = { rows, fetchedAt: localIso(new Date()), loading: false };
+          (data) => {
+            g.state = { data };
           },
           (e: unknown) => {
-            const { rows, fetchedAt } = s.state;
-            s.state = { loading: false, error: e instanceof Error ? e.message : String(e) };
-            if (rows) s.state.rows = rows;
-            if (fetchedAt) s.state.fetchedAt = fetchedAt;
+            g.state = { ...g.state, error: e instanceof Error ? e.message : String(e) };
           },
         )
         .finally(() => {
-          delete s.inflight;
+          delete g.inflight;
         });
     }
-    if (opt.wait && s.inflight) await s.inflight;
-    return s.state;
+    if (g.inflight) await Promise.race([g.inflight, new Promise((r) => setTimeout(r, GH_WAIT_MS).unref())]);
+    if (g.inflight && !g.state.data && !g.state.error) return { error: `no answer within ${GH_WAIT_MS / 1000} s` };
+    return g.state;
   };
 
-  const send = (res: ServerResponse, code: number, body: string, type = "text/html; charset=utf-8") => {
-    res.writeHead(code, {
-      "content-type": type,
-      "cache-control": "no-store",
-      "x-content-type-options": "nosniff",
-      "referrer-policy": "no-referrer",
-      "x-frame-options": "DENY",
-      "content-security-policy":
-        "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
-    });
+  const headers = (type: string) => ({
+    "content-type": type,
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+    "referrer-policy": "no-referrer",
+    "x-frame-options": "DENY",
+    "content-security-policy": "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+  });
+
+  const send = (res: ServerResponse, code: number, body: string, type = "text/html; charset=utf-8", extra: Record<string, string> = {}) => {
+    res.writeHead(code, { ...headers(type), ...extra });
     res.end(body);
-  };
-
-  const page = (res: ServerResponse, l: Loaded, title: string, active: string, body: SafeHtml | string, code = 200) => {
-    const chrome: Chrome = { project: l.ok ? l.snap.config.project : "?", ref: l.info, csrf };
-    if (opts.externalConfig) chrome.externalConfig = opts.externalConfig;
-    send(res, code, layout(chrome, title, active, typeof body === "string" ? raw(body) : body).value);
   };
 
   const readBody = (req: IncomingMessage) =>
@@ -206,24 +204,54 @@ export function createDashboard(opts: DashboardOptions): Server {
     }
 
     const l = load();
-    if (!l.ok) return page(res, l, "Config invalid", "", errorBody(`The config at ${l.info.ref} does not parse:`, l.errors), 500);
+    const now = new Date();
+    const chromeFor = (state: GhState, refresh?: number): Chrome => {
+      const c: Chrome = { project: l.ok ? l.snap.config.project : "?", ref: l.info, csrf, now, gh: state };
+      if (opts.externalConfig) c.externalConfig = opts.externalConfig;
+      if (refresh) c.refreshSeconds = refresh;
+      return c;
+    };
+    const page = (title: string, active: string, body: SafeHtml | string, state: GhState = {}, o: { code?: number; refresh?: number; cookie?: string } = {}) => {
+      const extra: Record<string, string> = o.cookie ? { "set-cookie": o.cookie } : {};
+      send(res, o.code ?? 200, layout(chromeFor(state, o.refresh), title, active, typeof body === "string" ? raw(body) : body).value, "text/html; charset=utf-8", extra);
+    };
+
+    if (!l.ok) return page("Config invalid", "", errorBody(`The config at ${l.info.ref} does not parse:`, l.errors), {}, { code: 500 });
     const { snap } = l;
     const config = snap.config;
     const key = l.info.sha;
-    const since = new Date(Date.now() - DAYS * 86_400_000).toISOString();
     let m: RegExpExecArray | null;
 
+    const overview = async (force = false): Promise<{ input: OverviewInput; state: GhState }> => {
+      const [runs, state] = await Promise.all([opts.runs.listRuns(), ghState(config, key, force)]);
+      const input: OverviewInput = { config, now, runs, problems: l.problems };
+      if (state.data) input.gh = state.data;
+      return { input, state };
+    };
+
     if (path === "/" && method === "GET") {
-      const [runs, st] = await Promise.all([opts.runs.listRuns(), prState(config, key, { wait: false, force: false })]);
-      const stats = roleStats(config, runs, { since, statuses: st.rows ?? [] });
-      return page(res, l, "Team", "/", teamPage({ config, problems: l.problems, owned: l.owned, stats, status: st, days: DAYS }));
+      const { input, state } = await overview(url.searchParams.get("refresh") === "1");
+      const v = visit(req.headers.cookie, now);
+      const since = v.since ?? new Date(now.getTime() - 86_400_000);
+      const body = homePage({
+        config,
+        now,
+        attention: buildAttention(input),
+        cards: agentCards(input),
+        feed: buildFeed(input, since),
+        since: v.since,
+        notes: configNotes(l.problems),
+        gh: state,
+      });
+      return page("Home", "/", body, state, { refresh: HOME_REFRESH_S, cookie: v.setCookie });
     }
-    if (path === "/lanes" && method === "GET") {
-      return page(res, l, "Lanes", "/lanes", lanesPage(config, ownershipView(config, snap.files)));
+    if (path === "/config" && method === "GET") {
+      return page("Config", "/config", configPage({ config, notes: configNotes(l.problems), owned: l.owned }));
     }
+    if (path === "/lanes" && method === "GET") return page("Lanes", "/lanes", lanesPage(config, ownershipView(config, snap.files)));
     if (path === "/prs" && method === "GET") {
-      const st = await prState(config, key, { wait: true, force: url.searchParams.get("refresh") === "1" });
-      return page(res, l, "PR pipeline", "/prs", prsPage(config, st));
+      const state = await ghState(config, key, url.searchParams.get("refresh") === "1");
+      return page("Pull requests", "/prs", prsPage(config, state, now), state);
     }
     if (path === "/runs" && method === "GET") {
       const all = await opts.runs.listRuns();
@@ -233,28 +261,27 @@ export function createDashboard(opts: DashboardOptions): Server {
       const runs = all.filter(
         (r) => (!role && !result) || r.sessions.some((s) => (!role || roleOf(s.agent) === role) && (!result || s.result.kind === result)),
       );
-      const stats = roleStats(config, all);
-      const costByDay = new Map([...stats].map(([r, s]) => [r, s.costByDay]));
+      const costByDay = new Map([...roleStats(config, all)].map(([r, s]) => [r, s.costByDay]));
       const filter: { role?: string; result?: string } = {};
       if (role) filter.role = role;
       if (result) filter.result = result;
-      return page(res, l, "Runs", "/runs", runsPage({ config, runs, roleOf, filter, costByDay, total: all.length }));
+      return page("Runs", "/runs", runsPage({ config, now, runs, roleOf, filter, costByDay, total: all.length }));
     }
     if ((m = /^\/runs\/(\d{4}-\d{2}-\d{2}\/[^/]+)$/.exec(path)) && method === "GET") {
       const run = await opts.runs.getRun(m[1]!);
       if (!run) throw new HttpError(404, "no such run");
-      return page(res, l, `Run ${run.id}`, "/runs", runPage(run, (a) => agentToRole(config, a)));
+      return page(`Run ${run.id}`, "/runs", runPage(config, run, (a) => agentToRole(config, a), now));
     }
     if ((m = /^\/runs\/(\d{4}-\d{2}-\d{2}\/[^/]+)\/([^/]+)$/.exec(path)) && method === "GET") {
       const text = await opts.runs.readTranscript(m[1]!, m[2]!);
       if (text === null) throw new HttpError(404, "no such transcript, or it is too large to show");
-      return page(res, l, `Transcript ${m[2]}`, "/runs", transcriptPage(m[1]!, m[2]!, parseTranscript(text)));
+      return page(`Transcript ${m[2]}`, "/runs", transcriptPage(m[1]!, m[2]!, parseTranscript(text)));
     }
-    if (path === "/proposals" && method === "GET") return page(res, l, "Proposals", "/proposals", proposalsPage(proposals));
+    if (path === "/proposals" && method === "GET") return page("Proposals", "", proposalsPage(proposals, now));
     if ((m = /^\/proposals\/(\d+)$/.exec(path)) && method === "GET") {
       const r = proposals[Number(m[1]) - 1];
       if (!r) throw new HttpError(404, "no such proposal");
-      return page(res, l, `Proposal ${r.n}: ${r.proposal.title}`, "/proposals", proposalPage(r));
+      return page(r.proposal.title, "", proposalPage(r));
     }
 
     const isNew = path === "/roles/new";
@@ -262,16 +289,16 @@ export function createDashboard(opts: DashboardOptions): Server {
     if (isNew || editMatch) {
       const name = editMatch?.[1];
       if (name !== undefined && !(name in config.roles)) throw new HttpError(404, `no role ${name}`);
-      const title = isNew ? "New role" : `Edit ${name}`;
+      const title = isNew ? "Add a role" : `Edit ${name}`;
       if (method === "GET") {
         const edit = name !== undefined ? roleEditFrom(config, name, snap.readFile(config.roles[name]!.prompt) ?? "") : blankEdit(config);
-        return page(res, l, title, "/", editorPage({ config, edit, isNew, csrf }));
+        return page(title, "", editorPage({ config, edit, isNew, csrf }));
       }
       const parsed = parseRoleForm(form!);
-      if (!parsed.ok) return page(res, l, title, "/", editorPage({ config, edit: looseEdit(form!), isNew, csrf, formErrors: parsed.errors }), 400);
+      if (!parsed.ok) return page(title, "", editorPage({ config, edit: looseEdit(form!), isNew, csrf, formErrors: parsed.errors }), {}, { code: 400 });
       const edit = parsed.edit;
       if (name !== undefined && edit.name !== name) throw new HttpError(400, "the form names a different role");
-      const preview = previewEdit(snap, edit, isNew, new Date());
+      const preview = previewEdit(snap, edit, isNew, now);
       if (form!.get("action") === "propose" && preview.ok && !preview.blocking) {
         const client = new RecordingPrClient();
         const submitted = await submitProposal(client, config, preview.proposal);
@@ -279,17 +306,22 @@ export function createDashboard(opts: DashboardOptions): Server {
         res.writeHead(303, { location: `/proposals/${proposals.length}` }).end();
         return;
       }
-      return page(res, l, title, "/", editorPage({ config, edit, isNew, csrf, preview }));
+      return page(title, "", editorPage({ config, edit, isNew, csrf, preview }));
     }
 
     if ((m = /^\/roles\/([a-z][a-z0-9-]*)$/.exec(path)) && method === "GET") {
       const name = m[1]!;
-      const role = config.roles[name];
-      if (!role) throw new HttpError(404, `no role ${name}`);
-      const [runs, st] = await Promise.all([opts.runs.listRuns(), prState(config, key, { wait: false, force: false })]);
-      const stats = roleStats(config, runs, { since, statuses: st.rows ?? [] }).get(name);
-      const prs = (st.rows ?? []).filter((r) => r.role === name);
-      return page(res, l, `Role: ${name}`, "/", rolePage({ config, name, prompt: snap.readFile(role.prompt), stats, prs, status: st, days: DAYS }));
+      if (!config.roles[name]) throw new HttpError(404, `no role ${name}`);
+      const { input, state } = await overview();
+      const card = agentCards(input).find((c) => c.role === name)!;
+      const { summary, insights } = roleReport(input, name);
+      const weekAgo = now.getTime() - WEEK_MS;
+      const recent = roleStats(config, input.runs, { statuses: state.data?.statuses ?? [] })
+        .get(name)!
+        .recent.filter((x) => Date.parse(x.session.startedAt) >= weekAgo);
+      const prompt = promptFiles(config, name).map((p) => ({ ...p, text: snap.readFile(p.path) }));
+      const prs = (state.data?.statuses ?? []).filter((r) => r.role === name);
+      return page(name, "", rolePage({ config, name, now, card, summary, insights, prompt, prs, recent }), state);
     }
 
     throw new HttpError(404, "not found");
@@ -303,7 +335,7 @@ export function createDashboard(opts: DashboardOptions): Server {
       const message = e instanceof Error ? e.message : String(e);
       if (code === 500) opts.log(`error: ${message}`);
       if (res.headersSent) return res.destroy();
-      send(res, code, `${code}: ${message}`.replace(/[<>&]/g, ""), "text/plain; charset=utf-8");
+      send(res, code, `${code}: ${message}`, "text/plain; charset=utf-8");
     });
   });
 }
@@ -315,14 +347,6 @@ export function serveDashboard(opts: DashboardOptions, port: number): Promise<Se
     server.once("error", reject);
     server.listen(port, "127.0.0.1", () => resolve(server));
   });
-}
-
-/** `d` as ISO-8601 in the host's time zone, matching the run logs' timestamps. */
-function localIso(d: Date): string {
-  const off = -d.getTimezoneOffset();
-  const pad = (n: number) => String(Math.trunc(Math.abs(n))).padStart(2, "0");
-  const local = new Date(d.getTime() + off * 60_000).toISOString().slice(0, 19);
-  return `${local}${off >= 0 ? "+" : "-"}${pad(off / 60)}:${pad(off % 60)}`;
 }
 
 function blankEdit(config: Config): RoleEdit {

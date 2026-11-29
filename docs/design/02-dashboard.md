@@ -18,21 +18,34 @@ a multi-user web app and has no accounts.
 
 ## Goals
 
-1. **Team view.** Every role with its kind, model, budget, schedule, lane size
-   and recent results, plus `crew check`'s findings, computed live.
-2. **Lane view.** What each lane owns over the real tree, which paths are
-   shared, which are in no lane, which gates trip where, and any overlap.
-3. **Role editor.** Create a role or edit one (model, budget, title, lane,
-   schedule, prompt), validated by the same `parseConfig` and `checkProject`
-   the CLI uses, with a preview of how the edit moves lane ownership.
-4. **Observe.** The PR pipeline (`computeStatus`: state, rounds, last verdict),
-   and agent runs: per-role recent sessions, results
-   (`noop`/`opened`/`updated`/`reviewed`/`blocked`), cost per role per day,
-   transcripts.
-5. **Fix up an agent.** On a role's page, next to its prompt: blocked runs,
-   `changes` verdicts on its PRs, escalations, sessions that ended without a
-   result line or with a non-zero exit. The evidence for what to change in the
-   prompt sits beside the prompt.
+The dashboard is organised around the questions the manager opens it with,
+in this order. What is useful to a person comes first; configuration and raw
+evidence are one click away, never in front.
+
+1. **What needs me right now?** A ranked action list, each item with a
+   one-line reason and a link to where to act (usually the GitHub PR):
+   questions agents put to the human, blocked agents, PRs waiting for sign-off
+   (the loop's reason in plain words), config errors, approved PRs ready to
+   merge, agents that have not run for well past their schedule, sessions that
+   failed today, and spend well above a role's usual level. Empty, it says
+   "Nothing needs you."
+2. **What is each agent doing, and is it OK?** One card per agent: a
+   plain-language status (working on #156, waiting for review, idle, blocked:
+   <reason>, hasn't run for 10 h), the last thing it did with a relative time,
+   its next run in words, its own latest Done/Next/Blocked log entry, and a
+   health dot. Cost is small, secondary text.
+3. **What happened since I last looked?** A short feed: PRs opened, updated,
+   approved, merged or sent to the human, and runs that did something.
+4. **How is this agent doing, and what should I change?** (the role page) Its
+   week in one sentence, then insights, each with the action to take (edit
+   the lane, edit the prompt, open the stuck PR), with the raw evidence
+   folded away. Then its log entry, PRs, sessions, the full effective prompt
+   and its config.
+5. **Change an agent safely.** The editor, validated by the same
+   `parseConfig` and `checkProject` the CLI uses, saved as a pull request.
+
+Drill-downs stay reachable but secondary: the PR pipeline, runs and
+transcripts, lanes, config.
 
 Non-goals for now: starting or stopping runs, editing labels, merging, any
 GitHub write other than the (deferred) config PR.
@@ -86,19 +99,58 @@ in the control repo as a new file, with a warning, because that is where
 
 | Path | What |
 |---|---|
-| `/` | Team: role table, limits, gates, live `crew check` results, open PR count per role, the last 7 days' results and cost per role. |
-| `/lanes` | Lane ownership over the tree at the ref: per role, file count and a directory breakdown; shared paths; unowned top-level directories; gates and the files each covers; overlaps. |
-| `/roles/<name>` | One role: config, prompt (escaped, as text), its struggle signals, recent sessions, its open PRs. |
-| `/roles/<name>/edit`, `/roles/new` | The editor form. **Preview** validates and shows the result; **Propose** records the PR. |
-| `/prs` | The PR pipeline from `computeStatus`, grouped by loop state. Cached for 60 s; `?refresh=1` re-reads. A GitHub failure is shown, not fatal. |
-| `/runs` | Runs, newest first, filterable by role and result; cost per role per day. |
-| `/runs/<date>/<run>` | One run: the orchestrator's decisions, each session with its task and result. |
-| `/runs/<date>/<run>/<session>` | A session's transcript, rendered from stream-json. |
-| `/proposals` | The proposals recorded since the server started. |
+| `/` | Home: what needs you, the team (one card per agent), what happened since your last visit, links onward. Reloads itself every 60 s. |
+| `/roles/<name>` | How this agent is doing and what to change, then its log entry, open PRs, sessions (folded), the full effective prompt (each part folded) and config (folded). |
+| `/prs` | The PR pipeline, grouped by what it waits on, in words ("Waiting for you", "Changes requested"). |
+| `/runs`, `/runs/<date>/<run>`, `/runs/<date>/<run>/<session>` | Runs, one run's sessions and decisions in words, a session's transcript. Cost per day is folded. |
+| `/lanes` | Lane ownership over the tree at the ref. |
+| `/config` | Models, budgets, schedules (in words, cron on the side), limits, gates, and `crew check`'s notes. |
+| `/roles/<name>/edit`, `/roles/new` | The editor. **Preview** validates; **Propose** records the PR. |
+| `/proposals` | The proposals recorded since the server started (linked from the footer). |
+
+Presentation rules: human words over internal tokens ("Waiting for your
+review", not `needs-human`; "every hour at :20", not `20 * * * *`; "Sonnet",
+not `sonnet`); relative times with the absolute time on hover; orchestrator
+reasons as short phrases with the full text folded; `crew check`'s
+missing-path warnings as one quiet note ("2 lanes and 1 gate name paths that
+don't exist yet") rather than a box at the top. One accent colour means
+"needs you"; red means something broke. Agents' log entries are set in a
+serif, so their voice reads apart from the dashboard's.
 
 Pages are server-rendered HTML with one stylesheet. There is no JavaScript:
-`<details>` covers expansion, and forms post. A live lane preview while typing
-would be the first reason to add a script.
+`<details>` covers expansion, forms post, and the home page reloads with
+`<meta http-equiv="refresh">`.
+
+### Where the home page's facts come from
+
+- **GitHub, read before responding.** Open agent PRs and their reviews and
+  comments, each role's agent-log issue (comments of the last week), and agent
+  PRs closed in the last week. A page waits up to 6 s for a re-read when the
+  cache is older than 45 s; past that it answers from the cache and says how
+  old it is, and the read finishes for the next load. Nobody reloads by hand.
+- **Trust** is crew's one rule, `classifyPost` (design 01, "Guardrails"):
+  only `team` posts are log entries or questions, a `human` post is the
+  manager's word (it answers any earlier question on that PR), and
+  `untrusted` posts are ignored, so a stranger cannot put an item on the
+  manager's list. Agent PRs are recognised by `agentRoleOf`, not by branch
+  name alone.
+- **Questions** are lines like `Ben to confirm: …` or `**For Ben:** …` in a
+  team post made after the PR's last human post.
+- **"Since your last visit"** comes from one cookie holding two times (when
+  the previous visit ended, and the last request), so the minute-by-minute
+  reload does not move it; a 30-minute gap starts a new visit. First visit:
+  the last 24 hours. No server-side state.
+- **Next run** is computed from the config's schedule. It cannot see a stopped
+  timer, which is why an agent well past its schedule is flagged instead
+  ("hasn't run for 10 h; it should run every hour at :50").
+
+### The effective prompt
+
+`prompts.preamble` (every role) and `prompts.authorPreamble` (authors only) in
+`crew.yaml` name the files a session reads before its role's own prompt
+(wayfinder: `scripts/agents/rules.md`, then `author.md`). `crew check` errors
+if either is missing. The role page shows all parts, in order, each folded.
+The editor edits only the role's own file.
 
 ### The editor's preview
 
@@ -210,13 +262,14 @@ step or a large tree for what is a handful of routes.
 ## Deferred
 
 - **A real `PrClient`** (Octokit: create ref, commit files via the contents
-  API, open PR), and which identity opens the PR: the operator's `gh` login
-  (a human-authored change, opened as the human) rather than the agents' App,
-  so agent and human changes stay distinguishable. Needs Ben's call.
-- **Prompt composition.** wayfinder's real system prompt is `rules.md` +
-  `author.md` + the role file; crew's config names only the role file, so the
-  editor edits only that file. Editing the shared preamble needs the config to
-  name it first.
+  API, open PR). Decided (Ben, 2026-11-28), to build later: config PRs open
+  under the manager's own `gh` login, not the agents' App; the config moves to
+  `.crew/crew.yaml` in the control repo, which ends dev mode; the principal
+  does not review config PRs; loopback-only with no login stays.
+- **Editing the shared preambles** from the editor (they are shown, not
+  editable, today).
+- **Reading systemd timers** so "next run" reflects a stopped timer rather
+  than only the configured schedule.
 - **Multi-repo projects.** The tree is read for the control repo only; other
   repos are reported as unchecked (as `crew check` does without
   `--checkout`). wayfinder's run logs name PRs by number without a repo, so

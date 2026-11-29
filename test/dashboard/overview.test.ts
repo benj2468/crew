@@ -154,6 +154,9 @@ describe("agentCards", () => {
     expect(card("backend")).toMatchObject({ status: "Waiting for you on #5", health: "attention", statusPr: 5 });
     expect(card("security")).toMatchObject({ status: "Blocked: waits on a board to test on", health: "problem" });
     expect(card("web").status).toBe("Hasn't run for 12 h");
+    // An overdue agent's schedule is a promise its timer is not keeping: say so rather than "next run in …".
+    expect(card("web").overdue).toBe(true);
+    expect(card("backend").overdue).toBe(false);
     expect(card("web").health).toBe("problem");
     expect(card("principal")).toMatchObject({ status: "1 PR waiting for review", health: "ok" });
   });
@@ -165,7 +168,7 @@ describe("agentCards", () => {
     expect(card("backend").schedule).toBe("every hour on the hour");
     expect(card("principal").nextRun).toBeNull();
     expect(card("security").log).toMatchObject({ blocked: "waits on a board to test on" });
-    expect(card("backend").model).toBe("Sonnet");
+    expect(card("backend").model).toBe("Sonnet 5.5");
   });
 
   it("says when an agent is working right now", () => {
@@ -174,6 +177,12 @@ describe("agentCards", () => {
       status: "Working now: answering review on #5",
       health: "ok",
     });
+  });
+
+  it("says when its only session never finished, rather than 'no runs'", () => {
+    const stuck = run("2026-11-28/093000-work-web", T("09:30"), [s("web-engineer", "Mode: work", T("09:30"), undefined, { kind: "none" })]);
+    const web = agentCards(input({ runs: [stuck] })).find((x) => x.role === "web")!;
+    expect(web.last).toMatchObject({ text: "started a session that never finished", at: T("09:30") });
   });
 
   it("works before GitHub has answered", () => {

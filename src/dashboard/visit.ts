@@ -23,5 +23,25 @@ export interface Visit {
 
 /** Read the `Cookie` header and decide this request's "since" and the new cookie. */
 export function visit(cookieHeader: string | undefined, now: Date): Visit {
-  throw new Error("not implemented");
+  const t = now.getTime();
+  let seen = 0;
+  let last = 0;
+  for (const part of (cookieHeader ?? "").split(";")) {
+    const [k, v] = part.trim().split("=", 2);
+    if (k !== VISIT_COOKIE || v === undefined) continue;
+    const m = /^(\d{1,15})\.(\d{1,15})$/.exec(v);
+    if (!m) continue;
+    const a = Number(m[1]);
+    const b = Number(m[2]);
+    // Reject times in the future or out of order: a tampered or clock-skewed cookie.
+    if (b <= t && a <= b) {
+      seen = a;
+      last = b;
+    }
+  }
+  if (last && t - last > SESSION_GAP_MS) seen = last;
+  return {
+    since: seen ? new Date(seen) : null,
+    setCookie: `${VISIT_COOKIE}=${seen}.${t}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Strict`,
+  };
 }

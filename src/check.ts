@@ -33,6 +33,7 @@ export function showPath(config: Config, p: RepoPath): string {
  * Check a config against the project.
  *
  * - error: a role's prompt file does not exist;
+ * - error: a `prompts.preamble` or `prompts.authorPreamble` file does not exist;
  * - error: a path is claimed by two lanes and not listed in `shared`;
  * - warning: a lane include, an exclude, a `shared` entry or a gate pathspec
  *   matches no file (usually a typo), unless its repo is unchecked.
@@ -43,6 +44,13 @@ export function checkProject(config: Config, view: ProjectView): Problem[] {
   for (const [name, role] of Object.entries(config.roles)) {
     if (!view.fileExists(role.prompt)) {
       problems.push({ level: "error", message: `role ${name}: prompt ${role.prompt} does not exist` });
+    }
+  }
+
+  for (const part of ["preamble", "authorPreamble"] as const) {
+    const path = config.prompts[part];
+    if (path !== undefined && !view.fileExists(path)) {
+      problems.push({ level: "error", message: `prompts.${part}: ${path} does not exist` });
     }
   }
 

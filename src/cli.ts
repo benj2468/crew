@@ -12,6 +12,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { Octokit } from "@octokit/rest";
+import { fetchGhData } from "./dashboard/ghdata.js";
 import { GitRef } from "./dashboard/project.js";
 import { WayfinderRunSource } from "./dashboard/runs.js";
 import { serveDashboard, type DashboardOptions } from "./dashboard/server.js";
@@ -181,11 +182,21 @@ async function cmdServe(opts: { root: string; port: string; runs: string; layout
   if (!Number.isInteger(port) || port < 1 || port > 65535) fail(`--port ${opts.port}: not a port`);
   if (opts.layout !== "wayfinder") fail(`--runs-layout ${opts.layout}: only "wayfinder" exists so far`);
   const ref = opts.ref ?? GitRef.defaultRef(opts.root);
+  let gh: { config: Config; access: Promise<GitHubAccess> } | undefined;
   const dash: DashboardOptions = {
     root: opts.root,
     ref,
     runs: new WayfinderRunSource(resolve(opts.runs)),
-    fetchStatus: async (config) => computeStatus(config, await fetchSnapshots(await access(config), config)),
+    fetchGh: async (config, now) => {
+      // One App login per config, not one per page load; tokens refresh themselves.
+      if (!gh || gh.config !== config) gh = { config, access: access(config) };
+      try {
+        return await fetchGhData(await gh.access, config, now);
+      } catch (e) {
+        gh = undefined;
+        throw e;
+      }
+    },
     log: (line) => process.stderr.write(`crew serve: ${line}\n`),
   };
   if (opts.config !== undefined) {

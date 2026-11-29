@@ -30,6 +30,11 @@ shared:
   - "docs/design/[0-9][0-9]-*.md"
   - Cargo.lock
 
+# Every session reads rules.md, authors then read author.md, then the role's file.
+prompts:
+  preamble: scripts/agents/rules.md
+  authorPreamble: scripts/agents/author.md
+
 roles:
   ml:
     kind: author

@@ -254,7 +254,13 @@ export interface PromptFile {
  * @throws if `role` is not in the config.
  */
 export function promptFiles(config: Config, role: string): PromptFile[] {
-  throw new Error("not implemented");
+  const r = config.roles[role];
+  if (!r) throw new Error(`there is no role ${role}`);
+  const out: PromptFile[] = [];
+  if (config.prompts.preamble) out.push({ part: "preamble", path: config.prompts.preamble });
+  if (r.kind === "author" && config.prompts.authorPreamble) out.push({ part: "authorPreamble", path: config.prompts.authorPreamble });
+  out.push({ part: "role", path: r.prompt });
+  return out;
 }
 
 /** The branch prefix for one role, e.g. `crew/security/`. */
