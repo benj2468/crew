@@ -5,9 +5,14 @@
  * prints.
  */
 import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { Octokit } from "@octokit/rest";
+import { appManifest, manifestFormHtml, manifestPostUrl, saveAppCredentials, type AppConversion, type AppOwner } from "./app.js";
 import { checkProject } from "./check.js";
 import { parseConfig, type Config, type RepoPath } from "./config.js";
 import { fetchSnapshots, operatorOctokit } from "./github.js";
@@ -18,6 +23,8 @@ const USAGE = `usage: crew <command> [options]
 commands:
   check    validate crew.yaml against the project's files
   status   list open agent PRs with their loop state
+  app create [--name <n>] [--org <o>] [--port 3999] [--dir <d>]
+           create crew's GitHub App (manifest flow); saves its key under --dir
 
 options:
   --root <dir>             the control repo's checkout (default: .)
@@ -71,6 +78,67 @@ async function cmdStatus(config: Config): Promise<number> {
   return 0;
 }
 
+/**
+ * Create crew's GitHub App through the manifest flow. Serves the manifest form
+ * on localhost only (reach it over an SSH tunnel from a remote browser), then
+ * receives GitHub's redirect, checks its state, exchanges the code and saves
+ * the credentials. The code is single-use and the server stops after it.
+ */
+async function cmdAppCreate(opts: { name?: string; org?: string; port: string; dir: string }): Promise<number> {
+  const port = Number(opts.port);
+  const owner: AppOwner = opts.org ? { kind: "org", login: opts.org } : { kind: "user" };
+  const name = opts.name ?? (opts.org ? `crew-${opts.org}` : "crew");
+  const state = randomBytes(16).toString("hex");
+  const base = `http://localhost:${port}`;
+  const manifest = appManifest({ name, url: "https://github.com/benj2468/crew", redirectUrl: `${base}/callback` });
+  const form = manifestFormHtml(manifest, manifestPostUrl(owner, state));
+
+  return new Promise((done) => {
+    const server = createServer(async (req, res) => {
+      const url = new URL(req.url ?? "/", base);
+      if (url.pathname === "/") {
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(form);
+        return;
+      }
+      if (url.pathname !== "/callback") {
+        res.writeHead(404).end();
+        return;
+      }
+      const code = url.searchParams.get("code");
+      if (!code || url.searchParams.get("state") !== state) {
+        res.writeHead(400, { "content-type": "text/plain" }).end("state mismatch or missing code; not exchanging it");
+        return;
+      }
+      try {
+        const { data } = await new Octokit().rest.apps.createFromManifest({ code });
+        const { keyPath, infoPath } = saveAppCredentials(opts.dir, data as unknown as AppConversion);
+        const install = `${data.html_url}/installations/new`;
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(
+          `<!doctype html><meta charset="utf-8"><title>crew App created</title><body style="font:16px system-ui;max-width:40rem;margin:3rem auto">` +
+            `<h1>Created <code>${data.slug}</code></h1><p>Credentials saved on the server. Next, install it on a repo: ` +
+            `choose <b>Only select repositories</b>.</p><p><a href="${install}">${install}</a></p></body>`,
+        );
+        console.log(`created App ${data.slug} (id ${data.id})`);
+        console.log(`  key:  ${keyPath}`);
+        console.log(`  info: ${infoPath}`);
+        console.log(`install it, one repo at a time: ${install}`);
+        server.close();
+        done(0);
+      } catch (e) {
+        res.writeHead(500, { "content-type": "text/plain" }).end(`exchange failed: ${(e as Error).message}`);
+        process.stderr.write(`crew: exchange failed: ${(e as Error).message}\n`);
+        server.close();
+        done(1);
+      }
+    });
+    server.listen(port, "127.0.0.1", () => {
+      console.log(`serving the manifest form on ${base}/ (localhost only)`);
+      console.log(`from a remote browser, tunnel first: ssh -N -L ${port}:localhost:${port} <this host>`);
+      console.log("waiting for GitHub's redirect…");
+    });
+  });
+}
+
 async function main(argv: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
     args: argv,
@@ -79,6 +147,10 @@ async function main(argv: string[]): Promise<number> {
       root: { type: "string", default: "." },
       config: { type: "string" },
       checkout: { type: "string", multiple: true, default: [] },
+      name: { type: "string" },
+      org: { type: "string" },
+      port: { type: "string", default: "3999" },
+      dir: { type: "string", default: join(homedir(), ".config", "crew", "apps") },
       help: { type: "boolean", short: "h" },
     },
   });
@@ -86,6 +158,10 @@ async function main(argv: string[]): Promise<number> {
   if (values.help || !cmd) {
     console.log(USAGE);
     return cmd || values.help ? 0 : 2;
+  }
+  if (cmd === "app") {
+    if (positionals[1] !== "create") fail(`unknown app command "${positionals[1] ?? ""}"\n${USAGE}`);
+    return cmdAppCreate(values);
   }
   const root = resolve(values.root);
   const config = loadConfig(root, values.config);
