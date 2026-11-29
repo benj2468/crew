@@ -1,0 +1,166 @@
+/**
+ * The team's configuration: `crew.yaml` in the project's control repo.
+ *
+ * Parsing checks everything decidable from the file alone (shapes, defaults,
+ * cross-references between sections). Whatever needs the repo's files (do the
+ * prompts exist, do lanes overlap on a real path) is `check.ts`'s job.
+ */
+import { z } from "zod";
+
+/** Where a session's Claude usage comes from. See design 01, "Backends". */
+export const BACKEND_KINDS = ["claude-login", "oauth-token", "api-key"] as const;
+
+/** How the reviewer posts. See design 01, "Communication". */
+export const REVIEW_STYLES = ["comments", "github-review"] as const;
+
+/**
+ * Commands that may appear in `schedule:` besides author role names. `review`,
+ * `sweep` and `poke` are run by the orchestrator, not tied to one role.
+ */
+export const SCHEDULED_COMMANDS = ["review", "sweep", "poke"] as const;
+
+/** The parsed, defaulted configuration. */
+export type Config = z.infer<typeof ConfigSchema>;
+
+/** An author role: writes code inside its lane. */
+export type AuthorRole = Extract<Config["roles"][string], { kind: "author" }>;
+
+/** A reviewer role: reviews every agent PR, writes no code. */
+export type ReviewerRole = Extract<Config["roles"][string], { kind: "reviewer" }>;
+
+/** A path inside one of the project's repos. */
+export interface RepoPath {
+  /** `owner/name`, one of `Config.repos`. */
+  repo: string;
+  /** Repo-relative, `/`-separated, no leading `./`. */
+  path: string;
+}
+
+/** A parsed pathspec: a glob scoped to one repo. */
+export interface Pathspec {
+  /** `owner/name`. */
+  repo: string;
+  /** A picomatch glob over repo-relative paths. */
+  glob: string;
+}
+
+/** The outcome of {@link parseConfig}: the config, or every problem found. */
+export type ParseResult = { ok: true; config: Config } | { ok: false; errors: string[] };
+
+const roleName = z.string().regex(/^[a-z][a-z0-9-]*$/, "role names are lowercase kebab-case");
+
+const lane = z.object({
+  /** Pathspecs the role owns. */
+  include: z.array(z.string()).min(1),
+  /** Pathspecs carved back out of `include`. */
+  exclude: z.array(z.string()).default([]),
+});
+
+const author = z.object({
+  kind: z.literal("author"),
+  /** Prompt file, relative to the control repo's root. */
+  prompt: z.string(),
+  model: z.string(),
+  /** Per-session spend cap (`maxBudgetUsd`). */
+  budgetUsd: z.number().positive().optional(),
+  /** Human-readable name used in comments and logs, e.g. `security-engineer`. */
+  title: z.string().optional(),
+  lane,
+});
+
+const reviewer = z.object({
+  kind: z.literal("reviewer"),
+  prompt: z.string(),
+  model: z.string(),
+  budgetUsd: z.number().positive().optional(),
+  title: z.string().optional(),
+});
+
+/** The schema for `crew.yaml`, with every default applied. */
+export const ConfigSchema = z.object({
+  project: z.string().min(1),
+  /** `owner/name`. The first entry is the control repo. */
+  repos: z.array(z.string().regex(/^[^/\s]+\/[^/\s]+$/, "repos are owner/name")).min(1),
+  /** GitHub logins whose word outranks every agent's. */
+  humans: z.array(z.string().min(1)).min(1),
+  backend: z.object({ kind: z.enum(BACKEND_KINDS).default("claude-login") }).default({ kind: "claude-login" }),
+  review: z.object({ style: z.enum(REVIEW_STYLES).default("comments") }).default({ style: "comments" }),
+  /** Branch prefix that attributes a PR to a role; must contain `{role}`. */
+  branchPrefix: z.string().includes("{role}", { message: "branchPrefix must contain {role}" }).default("crew/{role}/"),
+  labels: z
+    .object({
+      needsReview: z.string().default("crew::needs-review"),
+      changes: z.string().default("crew::changes"),
+      approved: z.string().default("crew::approved"),
+      needsHuman: z.string().default("crew::needs-human"),
+      log: z.string().default("crew::log"),
+    })
+    .default({
+      needsReview: "crew::needs-review",
+      changes: "crew::changes",
+      approved: "crew::approved",
+      needsHuman: "crew::needs-human",
+      log: "crew::log",
+    }),
+  /** HTML-comment tags a review marker may use (`<!-- <tag> verdict=… -->`). */
+  markerTags: z.array(z.string().regex(/^[a-z][a-z0-9-]*$/)).min(1).default(["crew-review"]),
+  /**
+   * Pathspecs that more than one lane may include (lockfiles, a shared design
+   * directory). Listing a path here puts it in no lane; it only allows lanes
+   * that name it to overlap there.
+   */
+  shared: z.array(z.string()).default([]),
+  roles: z.record(roleName, z.discriminatedUnion("kind", [author, reviewer])),
+  /** Path sets that send an approved PR to a human whoever wrote it. */
+  gates: z.array(z.object({ name: z.string().min(1), paths: z.array(z.string()).min(1) })).default([]),
+  limits: z
+    .object({
+      wipPerRole: z.number().int().positive().default(2),
+      roundsPerCycle: z.number().int().positive().default(3),
+      restartsPerCycle: z.number().int().nonnegative().default(1),
+      runTimeout: z.string().regex(/^\d+[smh]$/, "a duration like 90m").default("90m"),
+    })
+    .default({ wipPerRole: 2, roundsPerCycle: 3, restartsPerCycle: 1, runTimeout: "90m" }),
+  /** Cron expressions, keyed by author role or one of {@link SCHEDULED_COMMANDS}. */
+  schedule: z.record(z.string(), z.string()).default({}),
+  env: z
+    .object({
+      /** Command prefix every session runs under; `{worktree}` is substituted. */
+      enter: z.string().optional(),
+      memoryMax: z.string().optional(),
+      buildJobs: z.number().int().positive().optional(),
+    })
+    .default({}),
+});
+
+/**
+ * Parse and validate `crew.yaml` text.
+ *
+ * Beyond the schema, rejects: no reviewer role; a `schedule` key that is
+ * neither an author role nor a scheduled command; and any pathspec (lane,
+ * `shared`, gate) naming a repo alias that `repos` does not declare.
+ */
+export function parseConfig(_text: string): ParseResult {
+  throw new Error("not implemented");
+}
+
+/**
+ * Parse a pathspec: `alias:glob`, where `alias` is the name half of one of
+ * `repos` (`wayfinder` for `benj2468/wayfinder`), or a bare `glob`, which is
+ * scoped to the control repo (`repos[0]`).
+ *
+ * @throws if the alias names no declared repo.
+ */
+export function parsePathspec(_spec: string, _repos: readonly string[]): Pathspec {
+  throw new Error("not implemented");
+}
+
+/** The author roles, in declaration order. */
+export function authors(_config: Config): [string, AuthorRole][] {
+  throw new Error("not implemented");
+}
+
+/** The branch prefix for one role, e.g. `crew/security/`. */
+export function branchPrefixFor(_config: Config, _role: string): string {
+  throw new Error("not implemented");
+}
