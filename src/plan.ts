@@ -68,8 +68,20 @@ function trackedPrs(config: Config, snaps: readonly PrSnapshot[]): Tracked[] {
   return out.sort((a, b) => a.ref.repo.localeCompare(b.ref.repo) || a.ref.number - b.ref.number);
 }
 
+/**
+ * `items` in the order the loop drives them: bug fixes (titles starting
+ * `fix`) first, then by number, then repo. Fixes first because a broken main
+ * blocks every role.
+ */
+export function fixFirst<T>(items: readonly T[], snapOf: (t: T) => Pick<PrSnapshot, "title" | "number" | "repo">): T[] {
+  const notFix = (t: T) => Number(!/^fix/.test(snapOf(t).title));
+  return [...items].sort(
+    (a, b) => notFix(a) - notFix(b) || snapOf(a).number - snapOf(b).number || snapOf(a).repo.localeCompare(snapOf(b).repo),
+  );
+}
+
 /** The newest marker on a PR across every cycle, or null. */
-function lastMarker(config: Config, snap: PrSnapshot) {
+export function lastMarker(config: Config, snap: PrSnapshot) {
   for (let i = snap.reviews.length - 1; i >= 0; i--) {
     const m = parseMarker(snap.reviews[i]!.body, config.markerTags);
     if (m) return m;
@@ -113,11 +125,8 @@ export function planReview(config: Config, snaps: readonly PrSnapshot[]): PlanSt
   }
 
   const lanes = new Lanes(config);
-  const fixFirst = [...prs].sort(
-    (a, b) => Number(!/^fix/.test(a.snap.title)) - Number(!/^fix/.test(b.snap.title)) || a.ref.number - b.ref.number || a.ref.repo.localeCompare(b.ref.repo),
-  );
   const { roundsPerCycle } = config.limits;
-  for (const p of fixFirst) {
+  for (const p of fixFirst(prs, (p) => p.snap)) {
     if (p.state === "needs-review") {
       const { rounds, restarts } = cycleCounts(p.snap.reviews, p.snap.handbackAt, config.markerTags);
       const round = rounds + 1;

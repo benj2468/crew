@@ -97,6 +97,8 @@ describe("checkToolCall: gh", () => {
     "gh api repos/acme/app/issues/12/labels -f labels[]=x",
     "gh api repos/acme/app/pulls/12 -X PATCH -f state=closed",
     "cd x && gh pr merge 1",
+    "gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'",
+    "gh api repos/acme/app/git/refs -f ref=refs/heads/main -f sha=abc",
     "sudo nixos-rebuild switch",
   ])("denies %s", (cmd) => {
     expect(bash(cmd)).not.toBeNull();
@@ -112,6 +114,9 @@ describe("checkToolCall: gh", () => {
     "gh issue create --title 'bug' --body x",
     "gh issue comment 114 --body-file /tmp/log.md",
     "gh api repos/acme/app/pulls/12/comments",
+    "gh api graphql -f query='{ viewer { login } }'",
+    "gh api repos/acme/app/pulls/12/comments -f body=x -f commit_id=abc -f path=a.rs -F line=3",
+    "gh api repos/acme/app/issues/12/comments -X POST -f body=x",
   ])("allows %s", (cmd) => {
     expect(bash(cmd)).toBeNull();
   });

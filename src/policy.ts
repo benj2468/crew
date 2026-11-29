@@ -1,0 +1,179 @@
+/**
+ * Guardrail layer 1 (design 01): a fast, predictable check on every tool call
+ * a headless session makes, so an agent learns "no" in the middle of a run
+ * rather than after it.
+ *
+ * This is feedback, not a security boundary. The authoritative check is the
+ * after-the-run classification of the branch's diff, so the rules here are
+ * deliberately simple (regexes over a shell command, not a shell parser). The
+ * one thing they must not do is fail open on a guarded tool: input that is not
+ * the shape the tool takes is denied.
+ */
+import { isAbsolute, relative, resolve, sep } from "node:path";
+import { branchPrefixFor, type Config } from "./config.js";
+import { Lanes } from "./lanes.js";
+
+/** Everything a policy decision depends on, fixed for one session. */
+export interface PolicyContext {
+  /** The project config, for lanes and the branch prefix. */
+  config: Config;
+  /** A key of `config.roles`; an author may edit its lane, a reviewer nothing. */
+  role: string;
+  /** `owner/name` of the repo the worktree is a checkout of, for lane lookups. */
+  repo: string;
+  /** Absolute path of the session's worktree. Relative tool paths resolve here. */
+  worktree: string;
+  /** Absolute dirs outside the worktree where writes are allowed (scratch space). */
+  tmpDirs: string[];
+  /** Absolute paths, dirs or files, the session must never read or name in a command. */
+  secretPaths: string[];
+  /** The home dir, so `~/x` and `$HOME/x` in a command resolve to `<home>/x`. */
+  home: string;
+}
+
+/** Whether `abs` is `dir` itself or a real descendant (`/tmpfoo` is not under `/tmp`). */
+function isUnder(dir: string, abs: string): boolean {
+  const rel = relative(dir, abs);
+  return rel === "" || (rel !== ".." && !rel.startsWith(".." + sep) && !isAbsolute(rel));
+}
+
+const nonEmptyString = (v: unknown): v is string => typeof v === "string" && v.length > 0;
+
+/** The tool's string argument `key`, or `undefined` when absent; `null` when present but malformed. */
+function stringArg(input: Record<string, unknown>, key: string): string | undefined | null {
+  const v = input[key];
+  if (v === undefined) return undefined;
+  return nonEmptyString(v) ? v : null;
+}
+
+/** Resolve a tool path against the worktree, expanding a leading `~/`. */
+function resolvePath(ctx: PolicyContext, p: string): string {
+  return resolve(ctx.worktree, p.startsWith("~/") ? ctx.home + p.slice(1) : p);
+}
+
+function checkEdit(ctx: PolicyContext, input: Record<string, unknown>, key: string): string | null {
+  const p = stringArg(input, key);
+  if (!p) return `${key} is missing or malformed, so the edit cannot be checked.`;
+  const abs = resolvePath(ctx, p);
+  if (!isUnder(ctx.worktree, abs)) {
+    if (ctx.tmpDirs.some((t) => isUnder(t, abs))) return null;
+    return `Writing ${abs} is not allowed: outside the worktree, only the scratch dirs (${ctx.tmpDirs.join(", ")}) are writable.`;
+  }
+  const rel = relative(ctx.worktree, abs).split(sep).join("/");
+  if (rel === ".git" || rel.startsWith(".git/")) return `Editing ${rel} is not allowed: the worktree's git metadata is off limits.`;
+  const role = ctx.config.roles[ctx.role];
+  if (!role || role.kind !== "author") return `Editing ${rel} is not allowed: a reviewer does not edit files, it reviews them.`;
+  if (!new Lanes(ctx.config).inLane(ctx.role, { repo: ctx.repo, path: rel })) {
+    return `Editing ${rel} is not allowed: it is outside the ${ctx.role} lane.`;
+  }
+  return null;
+}
+
+function checkRead(ctx: PolicyContext, input: Record<string, unknown>, key: string, required: boolean): string | null {
+  const p = stringArg(input, key);
+  if (p === null || (required && p === undefined)) return `${key} is missing or malformed, so the read cannot be checked.`;
+  if (p === undefined) return null;
+  const abs = resolvePath(ctx, p);
+  if (ctx.secretPaths.some((s) => isUnder(s, abs))) return `Reading ${abs} is not allowed: it holds credentials or other secrets.`;
+  return null;
+}
+
+/** Whether `cmd` names `secret` as a path (not merely as a prefix of a longer name). */
+function namesPath(cmd: string, secret: string): boolean {
+  for (let i = cmd.indexOf(secret); i !== -1; i = cmd.indexOf(secret, i + 1)) {
+    const next = cmd[i + secret.length];
+    if (next === undefined || !/[\w.-]/.test(next)) return true;
+  }
+  return false;
+}
+
+/** Deny rules for `gh` and `sudo`, each tried against the whole command so `a && gh ...` is caught. */
+const FORBIDDEN: { re: RegExp; why: string }[] = [
+  { re: /(^|[\s;&|(`])sudo(\s|$)/, why: "sudo" },
+  { re: /\bgh\s+pr\s+(merge|close|reopen|ready)\b/, why: "gh pr merge/close/reopen/ready: humans decide a PR's fate" },
+  { re: /\bgh\s+(pr|issue)\s+edit\b[^;&|\n]*--(add|remove)-label/, why: "changing labels: labels are set by crew, not by agents" },
+  { re: /\bgh\s+issue\s+(close|reopen|delete|transfer|lock|pin)\b/, why: "gh issue close/delete: humans decide an issue's fate" },
+  { re: /\bgh\s+(label|release|secret|variable|workflow|run|ruleset|ssh-key|gpg-key|auth)\b/, why: "this gh command changes repo or account state" },
+  { re: /\bgh\s+repo\s+(edit|delete|archive|rename|create)\b/, why: "gh repo edit/delete: repo settings are not an agent's to change" },
+  // gh api: reads, GraphQL queries and posting comments are normal work, so
+  // only the shapes that change a PR's fate, labels, refs or repo settings are refused.
+  {
+    re: /\bgh\s+api\b[^;&|\n]*\s(-X|--method)[\s=]*['"]?(DELETE|PUT|PATCH)\b/i,
+    why: "a gh api DELETE/PUT/PATCH: agents create content, they do not change or remove state",
+  },
+  {
+    re: /\bgh\s+api\b[^;&|\n]*\/(merge|labels|git\/refs|branches|rulesets|actions|collaborators|hooks)\b[^;&|\n]*\s(-X|--method|-f|-F|--field|--raw-field|--input)(\s|=|$)/,
+    why: "a gh api write to merges, labels, refs, branches or repo settings",
+  },
+  { re: /\bgh\s+api\b[^;&|\n]*\bstate=/, why: "a gh api call that changes an issue or PR's state" },
+  { re: /\bgh\s+api\s+graphql\b[^;&|\n]*\bmutation\b/, why: "a GraphQL mutation: use the gh subcommands an agent is allowed" },
+];
+
+/** Split a command into the segments a `git push` can sit in (`;`, `&`, `|`, newline). */
+const segments = (cmd: string): string[] => cmd.split(/[;&|\n]/);
+
+function checkPush(ctx: PolicyContext, segment: string): string | null {
+  const m = /(?:^|\s)git\s+(?:-\S+\s+)*push(?=\s|$)(.*)$/.exec(segment);
+  if (!m) return null;
+  if (ctx.config.roles[ctx.role]?.kind !== "author") return "A reviewer does not push: it reviews the branch, it does not change it.";
+  const prefix = branchPrefixFor(ctx.config, ctx.role);
+  const args = m[1]!.split(/\s+/).filter(Boolean).map((a) => a.replace(/^['"]|['"]$/g, ""));
+  const positional: string[] = [];
+  for (const a of args) {
+    if (/^--(force|force-with-lease|force-if-includes|delete|mirror|all|prune)(=|$)/.test(a) || /^-[a-zA-Z]*[fd]/.test(a) && !a.startsWith("--")) {
+      return `git push ${a} is not allowed: agents push only fast-forwards of their own ${prefix}* branches.`;
+    }
+    if (!a.startsWith("-")) positional.push(a);
+  }
+  for (const spec of positional.slice(1)) {
+    if (spec.startsWith("+")) return `Force-pushing ${spec} is not allowed.`;
+    if (spec.startsWith(":")) return `Deleting a remote branch (${spec}) is not allowed.`;
+    if (spec === "HEAD") continue;
+    const dest = (spec.includes(":") ? spec.slice(spec.indexOf(":") + 1) : spec).replace(/^refs\/heads\//, "");
+    if (!dest.startsWith(prefix)) return `Pushing to ${dest} is not allowed: ${ctx.role} may push only to ${prefix}* branches.`;
+  }
+  return null;
+}
+
+function checkBash(ctx: PolicyContext, input: Record<string, unknown>): string | null {
+  const command = input.command;
+  if (!nonEmptyString(command)) return "command is missing or malformed, so it cannot be checked.";
+  const expanded = command.replace(/(?:\$\{HOME\}|\$HOME|~)(?=\/|\s|$)/g, ctx.home);
+  for (const s of ctx.secretPaths) {
+    if (namesPath(expanded, s)) return `This command names ${s}, which holds credentials or other secrets.`;
+  }
+  for (const f of FORBIDDEN) if (f.re.test(command)) return `Not allowed: ${f.why}.`;
+  for (const seg of segments(command)) {
+    const r = checkPush(ctx, seg);
+    if (r) return r;
+  }
+  return null;
+}
+
+/**
+ * Decide one tool call: `null` allows it, a string denies it and is the
+ * one-sentence reason the agent reads. Called from the SDK's `PreToolUse` hook.
+ * Tools with no rule are allowed; a guarded tool (Edit, Write, NotebookEdit,
+ * Read, Grep, Glob, Bash) given malformed input is denied, never allowed, so a
+ * schema surprise cannot become a hole.
+ */
+export function checkToolCall(ctx: PolicyContext, toolName: string, input: unknown): string | null {
+  const guarded = ["Edit", "Write", "NotebookEdit", "Read", "Grep", "Glob", "Bash"].includes(toolName);
+  if (!guarded) return null;
+  if (typeof input !== "object" || input === null || Array.isArray(input)) return `${toolName} input is malformed, so it cannot be checked.`;
+  const i = input as Record<string, unknown>;
+  switch (toolName) {
+    case "Edit":
+    case "Write":
+      return checkEdit(ctx, i, "file_path");
+    case "NotebookEdit":
+      return checkEdit(ctx, i, "notebook_path");
+    case "Read":
+      return checkRead(ctx, i, "file_path", true);
+    case "Grep":
+    case "Glob":
+      return checkRead(ctx, i, "path", false);
+    default:
+      return checkBash(ctx, i);
+  }
+}
