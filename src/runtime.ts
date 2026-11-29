@@ -10,6 +10,12 @@ import { join } from "node:path";
 export interface WrapOptions {
   /** Run in a transient systemd user scope (needs a user manager, i.e. linger). */
   scope: boolean;
+  /**
+   * The scope's unit name. A scope is not part of the unit that started
+   * crew, so stopping crew leaves it running; naming it lets crew stop the
+   * whole session (`systemctl --user stop <name>`) when it is stopped itself.
+   */
+  scopeUnit?: string;
   /** The scope's `MemoryMax`, e.g. `4500M`, so one build cannot OOM the box. */
   memoryMax?: string;
   /** The project's shell prefix, with `{worktree}` substituted (wayfinder: `nix develop {worktree} --command`). */
@@ -24,6 +30,7 @@ export function wrapCommand(opts: WrapOptions, command: string, args: readonly s
   const argv: string[] = [];
   if (opts.scope) {
     argv.push("systemd-run", "--user", "--scope", "--quiet");
+    if (opts.scopeUnit) argv.push("--unit", opts.scopeUnit);
     if (opts.memoryMax) argv.push("-p", `MemoryMax=${opts.memoryMax}`, "-p", "MemorySwapMax=0");
   }
   argv.push("nice", "-n", "10");

@@ -166,9 +166,21 @@ class Pass {
     const L = this.config.labels;
     const state = this.state(pr);
     if (state === "changes") {
+      const before = (await this.ports.snapshot(pr)).headSha;
       const result = await this.ports.session({ mode: "respond", pr, author: role });
-      if (result?.kind === "blocked") await this.escalate(pr, `the author is blocked (${result.reason})`);
-      else await this.setState(pr, L.needsReview);
+      if (result?.kind === "blocked") {
+        await this.escalate(pr, `the author is blocked (${result.reason})`);
+        return true;
+      }
+      if (result === null && (await this.ports.snapshot(pr)).headSha === before) {
+        // The session failed (killed, timed out, crashed) before pushing
+        // anything: reviewing the same commit again would waste a round.
+        // Leave the PR waiting on its author for the next run, and take no
+        // step, so this pass cannot loop on a session that keeps failing.
+        this.ports.log(`#${pr.number}: the author's session ended without a result or a push; it stays with the author`);
+        return false;
+      }
+      await this.setState(pr, L.needsReview);
       return true;
     }
     if (state !== "needs-review") return false;

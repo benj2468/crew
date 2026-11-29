@@ -4,7 +4,7 @@
  * project's shell; see `runtime.ts`), with no MCP servers, only the project's
  * own settings, and every tool call passed through `policy.ts` first.
  */
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import type { WriteStream } from "node:fs";
 import { query, type HookCallback, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { checkToolCall, type PolicyContext } from "./policy.js";
@@ -65,6 +65,19 @@ export async function runSession(spec: SessionSpec): Promise<SessionOutcome> {
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), spec.timeoutMs);
 
+  // Stopped (systemd stops the unit, or ^C): stop the whole session, which
+  // runs in a scope of its own and would otherwise outlive crew, then exit
+  // once it has unwound rather than go on to the loop's next step.
+  const scopeUnit = spec.wrap.scope ? `crew-session-${process.pid}-${Date.now()}` : undefined;
+  let stopped: NodeJS.Signals | null = null;
+  const onStop = (signal: NodeJS.Signals) => {
+    stopped = signal;
+    abort.abort();
+    if (scopeUnit) spawnSync("systemctl", ["--user", "stop", `${scopeUnit}.scope`], { stdio: "ignore" });
+  };
+  process.once("SIGTERM", onStop);
+  process.once("SIGINT", onStop);
+
   const guard: HookCallback = async (input) => {
     if (input.hook_event_name !== "PreToolUse") return {};
     const reason = checkToolCall(spec.policy, input.tool_name, input.tool_input);
@@ -92,7 +105,7 @@ export async function runSession(spec: SessionSpec): Promise<SessionOutcome> {
         abortController: abort,
         hooks: { PreToolUse: [{ hooks: [guard], onFailure: "block" }] },
         spawnClaudeCodeProcess: (o) => {
-          const w = wrapCommand({ ...spec.wrap, worktree: spec.cwd }, o.command, o.args);
+          const w = wrapCommand({ ...spec.wrap, worktree: spec.cwd, ...(scopeUnit && { scopeUnit }) }, o.command, o.args);
           const child = spawn(w.command, w.args, { cwd: o.cwd, env: o.env, stdio: ["pipe", "pipe", "pipe"], signal: o.signal });
           child.stderr.pipe(spec.stderr, { end: false });
           return child;
@@ -119,6 +132,9 @@ export async function runSession(spec: SessionSpec): Promise<SessionOutcome> {
     out.exit = 1;
   } finally {
     clearTimeout(timer);
+    process.off("SIGTERM", onStop);
+    process.off("SIGINT", onStop);
   }
+  if (stopped) process.exit(stopped === "SIGINT" ? 130 : 143);
   return out;
 }
