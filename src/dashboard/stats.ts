@@ -116,7 +116,19 @@ export interface OutOfLaneFile {
  * lane the config draws too tight, or a prompt that lets the role wander.
  */
 export function outOfLaneFiles(signals: readonly PrSignal[]): OutOfLaneFile[] {
-  throw new Error("not implemented");
+  const prs = new Map<string, Set<number>>();
+  for (const s of signals) {
+    if (s.kind !== "flagged") continue;
+    const m = /outside the \S+ lane \(([^)]*)\)/.exec(s.reason);
+    if (!m) continue;
+    for (const path of m[1]!.split(",").map((x) => x.trim()).filter(Boolean)) {
+      if (!prs.has(path)) prs.set(path, new Set());
+      prs.get(path)!.add(s.pr);
+    }
+  }
+  return [...prs]
+    .map(([path, set]) => ({ path, prs: [...set].sort((a, b) => a - b) }))
+    .sort((a, b) => b.prs.length - a.prs.length || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
 
 /**
@@ -154,7 +166,9 @@ export function roleStats(
           st.costByDay[day] = (st.costByDay[day] ?? 0) + s.costUsd;
         }
         if (s.result.kind === "blocked") st.blocked.push(ref);
-        if ((s.exit !== undefined && s.exit !== 0) || s.result.kind === "none") st.failed.push(ref);
+        // A result is only ever read from an end line, so "no end line" means no result too.
+        if (s.endedAt === undefined && s.result.kind === "none") st.unfinished.push(ref);
+        else if ((s.exit !== undefined && s.exit !== 0) || s.result.kind === "none") st.failed.push(ref);
         st.recent.push(ref);
       }
       const r = s.result;

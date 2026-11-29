@@ -18,7 +18,7 @@ import type { EditPreview } from "./preview.js";
 import type { RefInfo } from "./project.js";
 import type { Proposal, RecordedCall, Submitted } from "./proposal.js";
 import { RESULT_KINDS, type Run, type RunDetail, type Session, type SessionResult } from "./runs.js";
-import type { RoleStats, SessionRef } from "./stats.js";
+import { outOfLaneFiles, type RoleStats, type SessionRef } from "./stats.js";
 import type { Transcript } from "./transcript.js";
 
 /** What every page's header shows. */
@@ -98,6 +98,15 @@ function statusNote(s: StatusState): SafeHtml {
 
 // ---------------------------------------------------------------- team
 
+/**
+ * How many things on a role's record want the manager's eye: blocked and
+ * failed sessions, `changes` verdicts and escalations. Gate and out-of-lane
+ * flags are left out: every security PR trips the keys gate by design.
+ */
+export function struggleCount(st: RoleStats): number {
+  return st.blocked.length + st.failed.length + st.prSignals.filter((s) => s.kind !== "flagged").length;
+}
+
 /** Inputs for {@link teamPage}. */
 export interface TeamData {
   config: Config;
@@ -116,7 +125,7 @@ export function teamPage(d: TeamData): SafeHtml {
   for (const r of d.status.rows ?? []) open.set(r.role, (open.get(r.role) ?? 0) + 1);
   const rows = Object.entries(c.roles).map(([name, r]) => {
     const st = d.stats.get(name);
-    const signals = st ? st.blocked.length + st.failed.length + st.prSignals.length : 0;
+    const signals = st ? struggleCount(st) : 0;
     return html`<tr>
 <td>${roleLink(name)}<div class="muted">${r.title ?? ""}</div></td><td>${r.kind}</td><td><code>${r.model}</code></td>
 <td class="num">${r.budgetUsd !== undefined ? usd(r.budgetUsd) : "–"}</td>
@@ -216,6 +225,7 @@ export function rolePage(d: RoleData): SafeHtml {
   const repo = d.config.repos[0]!;
   const days = st ? Object.entries(st.costByDay).sort(([a], [b]) => (a < b ? 1 : -1)) : [];
   const maxDay = Math.max(0.01, ...days.map(([, v]) => v));
+  const outOfLane = st ? outOfLaneFiles(st.prSignals) : [];
   return html`
 <p><a class="button" href="/roles/${encodeURIComponent(d.name)}/edit">Edit role and prompt</a></p>
 <section class="cols"><div><h2>Config</h2><dl>
@@ -228,10 +238,13 @@ ${r.kind === "author" ? html`<dt>Lane</dt><dd>${r.lane.include.map((s) => html`<
 <p class="muted">API-equivalent estimates (<code>total_cost_usd</code>), not charges.</p></div></section>
 
 <section id="struggle"><h2>Where it is struggling (${d.days}d)</h2>
-${!st || (!st.blocked.length && !st.failed.length && !st.prSignals.length) ? html`<p class="ok">No blocked or failed sessions, and no changes verdicts or escalations on its PRs.</p>` : ""}
+${!st || !struggleCount(st) ? html`<p class="ok">No blocked or failed sessions, and no changes verdicts or escalations on its PRs.</p>` : ""}
+${outOfLane.length ? html`<h3>Files it keeps touching outside its lane</h3><p class="muted">From the loop's flags on its PRs. A file that recurs here is a lane drawn too tight, or a prompt that lets the role wander.</p>
+<table><thead><tr><th>File</th><th>PRs</th></tr></thead><tbody>${outOfLane.slice(0, 25).map((f) => html`<tr><td><code>${f.path}</code></td><td>${f.prs.map((n) => html`${prLink(repo, n)} `)}</td></tr>`)}</tbody></table>` : ""}
 ${st?.blocked.length ? html`<h3>Blocked sessions</h3><table>${SESSION_HEAD}<tbody>${st.blocked.map((x) => sessionRow(x))}</tbody></table>` : ""}
 ${st?.failed.length ? html`<h3>Sessions with no result or a non-zero exit</h3><p class="muted">A timeout, a crash or an exhausted budget; the transcript's last message says which.</p><table>${SESSION_HEAD}<tbody>${st.failed.map((x) => sessionRow(x))}</tbody></table>` : ""}
-${st?.prSignals.length ? html`<h3>Review verdicts and escalations on its PRs</h3><table><thead><tr><th>When</th><th>PR</th><th>What</th><th>Reason</th></tr></thead><tbody>${st.prSignals.map(
+${st?.unfinished.length ? html`<details><summary>${st.unfinished.length} session(s) with no end line</summary><p class="muted">Still running, or the orchestrator was killed; not counted as the role's failures.</p><table>${SESSION_HEAD}<tbody>${st.unfinished.map((x) => sessionRow(x))}</tbody></table></details>` : ""}
+${st?.prSignals.length ? html`<h3>Review verdicts, escalations and flags on its PRs</h3><table><thead><tr><th>When</th><th>PR</th><th>What</th><th>Reason</th></tr></thead><tbody>${st.prSignals.map(
     (s) => html`<tr><td>${runLink(s.runId, fmtTime(s.at))}</td><td>${prLink(repo, s.pr)}</td><td><span class="chip s-${s.kind}">${s.kind}</span></td><td>${s.reason}</td></tr>`,
   )}</tbody></table>` : ""}
 </section>

@@ -6,7 +6,7 @@
  * parsed object, so the comments that explain wayfinder's lanes survive and
  * the PR diff shows only what the manager changed.
  */
-import { isNode, isSeq, parseDocument } from "yaml";
+import { isNode, isScalar, isSeq, parseDocument } from "yaml";
 import type { Config } from "../config.js";
 import { isRepoRelativePath } from "./proposal.js";
 
@@ -148,10 +148,17 @@ export function applyRoleEdit(configText: string, edit: RoleEdit, isNew: boolean
       }
       if (same(current(path), value)) return;
       const old = doc.getIn(path, false);
-      const node = doc.createNode(value);
-      // Keep a flow sequence (`[a, b]`) in flow style.
-      if (isSeq(old) && old.flow && isSeq(node)) node.flow = true;
-      doc.setIn(path, node);
+      if (isSeq(old) && Array.isArray(value)) {
+        // Edit the list in place, reusing the node of every entry that stays, so its
+        // quoting and comments survive and the sequence keeps its flow or block style.
+        const pool = [...old.items];
+        old.items = value.map((v) => {
+          const i = pool.findIndex((n) => isScalar(n) && n.value === v);
+          return i >= 0 ? pool.splice(i, 1)[0]! : doc.createNode(v);
+        });
+      } else {
+        doc.setIn(path, doc.createNode(value));
+      }
       changed = true;
     };
     if (current([...base, "kind"]) !== edit.kind) throw new Error(`role ${edit.name}: changing its kind is not supported`);

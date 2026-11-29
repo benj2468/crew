@@ -134,7 +134,7 @@ export function createDashboard(opts: DashboardOptions): Server {
         .fetchStatus(config)
         .then(
           (rows) => {
-            s.state = { rows, fetchedAt: new Date().toISOString(), loading: false };
+            s.state = { rows, fetchedAt: localIso(new Date()), loading: false };
           },
           (e: unknown) => {
             const { rows, fetchedAt } = s.state;
@@ -315,6 +315,14 @@ export function serveDashboard(opts: DashboardOptions, port: number): Promise<Se
     server.once("error", reject);
     server.listen(port, "127.0.0.1", () => resolve(server));
   });
+}
+
+/** `d` as ISO-8601 in the host's time zone, matching the run logs' timestamps. */
+function localIso(d: Date): string {
+  const off = -d.getTimezoneOffset();
+  const pad = (n: number) => String(Math.trunc(Math.abs(n))).padStart(2, "0");
+  const local = new Date(d.getTime() + off * 60_000).toISOString().slice(0, 19);
+  return `${local}${off >= 0 ? "+" : "-"}${pad(off / 60)}:${pad(off % 60)}`;
 }
 
 function blankEdit(config: Config): RoleEdit {

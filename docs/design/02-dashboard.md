@@ -106,7 +106,10 @@ Given the current config text, the tree and the prompts at the ref, and an
 edit, the preview computes:
 
 1. the new config text, made by editing the YAML document (`yaml`'s
-   `parseDocument`), so comments and ordering survive;
+   `parseDocument`), so comments, ordering and quoting survive: only keys
+   whose values differ are touched, a list is edited in place reusing the
+   node of every entry that stays, and an untouched document prints back
+   byte for byte, so the PR diff is exactly the manager's change;
 2. `parseConfig` errors, if any (then nothing else is shown);
 3. `checkProject` on the new config, reported as problems *introduced* and
    *resolved* relative to the current config (a new prompt file counts as
@@ -156,8 +159,19 @@ Per role, over the runs on disk and the open PRs:
   when one of its sessions opened or updated it, or the loop adopted it for
   that agent);
 - escalations (`#N escalated: …`) and flags for a human on its PRs;
-- sessions with a non-zero exit, or with no `RESULT:` line;
+- sessions with a non-zero exit, or with no `RESULT:` line; a session with
+  no end line at all (still running, or the orchestrator was killed) is
+  listed apart as *unfinished* and not counted against the role;
+- **the files it keeps touching outside its lane**, tallied across PRs from
+  the loop's "flagged for a human" reasons. On wayfinder this is the sharpest
+  signal there is: the security role's PRs repeatedly reach into
+  `wayfinder-driver-core` and `libs/wayfinder/src/lib.rs`, which says either
+  the lane is drawn too tight or the prompt lets it wander;
 - cost per day.
+
+The team page's *signals* count is blocked + failed + `changes` verdicts +
+escalations. Flags are listed on the role page but not counted, because a
+gate flag is by design (every security PR touches the keys gate).
 
 These sit on the role page above the prompt. A future step is a "propose a
 prompt edit" button that hands Claude the prompt plus this evidence and fills
@@ -200,8 +214,15 @@ step or a large tree for what is a handful of routes.
   (a human-authored change, opened as the human) rather than the agents' App,
   so agent and human changes stay distinguishable. Needs Ben's call.
 - **Prompt composition.** wayfinder's real system prompt is `rules.md` +
-  `author.md` + the role file; crew's config names only the role file. The
-  editor edits that one file and shows the shared files read-only.
+  `author.md` + the role file; crew's config names only the role file, so the
+  editor edits only that file. Editing the shared preamble needs the config to
+  name it first.
+- **Multi-repo projects.** The tree is read for the control repo only; other
+  repos are reported as unchecked (as `crew check` does without
+  `--checkout`). wayfinder's run logs name PRs by number without a repo, so
+  PR attribution in stats assumes one repo.
+- **Proposals are kept in memory**, lost on restart. They are a preview of a
+  PR, not state; the real record will be the PR itself.
 - Fetching the ref from the dashboard; starting/stopping runs; a live lane
   preview while typing; Claude-proposed prompt edits; crew's own run-log
   adapter; authentication beyond "whoever can reach 127.0.0.1".
