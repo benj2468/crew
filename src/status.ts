@@ -67,7 +67,7 @@ export function roleOfBranch(config: Config, branch: string): string | null {
  * out and built. An agent PR is on a role's branch *of the project's own
  * repo*, opened by a human or one of `agentLogins`.
  */
-export function agentRoleOf(config: Config, pr: PrSnapshot): string | null {
+export function agentRoleOf(config: Config, pr: Pick<PrSnapshot, "fromFork" | "author" | "headRefName">): string | null {
   if (pr.fromFork || !isTrustedLogin(config, pr.author)) return null;
   return roleOfBranch(config, pr.headRefName);
 }

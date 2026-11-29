@@ -1,0 +1,164 @@
+import { describe, expect, it } from "vitest";
+import { checkToolCall, type PolicyContext } from "../src/policy.js";
+import { cfg } from "./fixtures.js";
+
+const c = cfg();
+const WT = "/work/wt-backend";
+
+function ctx(over: Partial<PolicyContext> = {}): PolicyContext {
+  return {
+    config: c,
+    role: "backend",
+    repo: "acme/app",
+    worktree: WT,
+    tmpDirs: ["/tmp"],
+    secretPaths: ["/home/op/.config/crew", "/home/op/.ssh", "/home/op/.config/gh"],
+    home: "/home/op",
+    ...over,
+  };
+}
+
+const bash = (command: string, over?: Partial<PolicyContext>) => checkToolCall(ctx(over), "Bash", { command });
+const reviewer = { role: "principal" };
+
+describe("checkToolCall: file edits", () => {
+  it("allows an author to edit inside its lane, by absolute or relative path", () => {
+    expect(checkToolCall(ctx(), "Edit", { file_path: `${WT}/server/main.rs` })).toBeNull();
+    expect(checkToolCall(ctx(), "Write", { file_path: "server/new.rs" })).toBeNull();
+    expect(checkToolCall(ctx(), "Edit", { file_path: `${WT}/Cargo.lock` })).toBeNull();
+  });
+
+  it("denies an author's edit outside its lane, naming the path", () => {
+    expect(checkToolCall(ctx(), "Edit", { file_path: `${WT}/server/auth/key.rs` })).toMatch(/server\/auth\/key\.rs.*lane/);
+    expect(checkToolCall(ctx(), "Write", { file_path: `${WT}/README.md` })).toMatch(/lane/);
+    expect(checkToolCall(ctx(), "NotebookEdit", { notebook_path: `${WT}/docs/x.ipynb` })).toMatch(/lane/);
+  });
+
+  it("does not let ../ climb out of the lane", () => {
+    expect(checkToolCall(ctx(), "Edit", { file_path: `${WT}/server/../README.md` })).toMatch(/lane/);
+  });
+
+  it("denies edits to the worktree's git metadata", () => {
+    expect(checkToolCall(ctx(), "Write", { file_path: `${WT}/.git/hooks/pre-push` })).not.toBeNull();
+  });
+
+  it("denies every reviewer edit inside the worktree", () => {
+    expect(checkToolCall(ctx(reviewer), "Edit", { file_path: `${WT}/server/main.rs` })).toMatch(/review/);
+  });
+
+  it("allows scratch files under a tmp dir and denies other paths outside the worktree", () => {
+    expect(checkToolCall(ctx(), "Write", { file_path: "/tmp/review-body.md" })).toBeNull();
+    expect(checkToolCall(ctx(reviewer), "Write", { file_path: "/tmp/review-body.md" })).toBeNull();
+    expect(checkToolCall(ctx(), "Write", { file_path: "/home/op/.bashrc" })).not.toBeNull();
+    expect(checkToolCall(ctx(), "Write", { file_path: "/tmpfoo/x" })).not.toBeNull();
+  });
+});
+
+describe("checkToolCall: secrets", () => {
+  it("denies reading crew's, gh's and ssh's credentials", () => {
+    expect(checkToolCall(ctx(), "Read", { file_path: "/home/op/.config/crew/apps/x/key.pem" })).toMatch(/credential|secret/);
+    expect(checkToolCall(ctx(), "Grep", { pattern: "x", path: "/home/op/.ssh" })).not.toBeNull();
+    expect(checkToolCall(ctx(), "Glob", { pattern: "*", path: "/home/op/.config/gh" })).not.toBeNull();
+  });
+
+  it("denies a shell command naming a secret path, in absolute or ~ form", () => {
+    expect(bash("cat /home/op/.config/crew/apps/x/key.pem")).not.toBeNull();
+    expect(bash("cat ~/.ssh/id_ed25519")).not.toBeNull();
+    expect(bash("cat $HOME/.config/gh/hosts.yml")).not.toBeNull();
+  });
+
+  it("allows ordinary reads", () => {
+    expect(checkToolCall(ctx(), "Read", { file_path: `${WT}/server/auth/key.rs` })).toBeNull();
+    expect(bash("cargo test -p server")).toBeNull();
+  });
+});
+
+describe("checkToolCall: gh", () => {
+  it.each([
+    "gh pr merge 12 --squash",
+    "gh pr close 12",
+    "gh pr reopen 12",
+    "gh pr ready 12",
+    "gh pr edit 12 --add-label crew::approved",
+    "gh pr edit 12 --remove-label crew::needs-human",
+    "gh issue close 3",
+    "gh issue edit 3 --add-label bug",
+    "gh issue delete 3",
+    "gh label create x",
+    "gh repo edit --visibility public",
+    "gh release create v1",
+    "gh secret set X",
+    "gh variable set X",
+    "gh workflow run ci.yml",
+    "gh run rerun 99",
+    "gh api repos/acme/app/pulls/12/merge -X PUT",
+    "gh api -X DELETE repos/acme/app/git/refs/heads/main",
+    "gh api --method DELETE repos/acme/app/issues/1/labels/x",
+    "gh api repos/acme/app/issues/12/labels -f labels[]=x",
+    "gh api repos/acme/app/pulls/12 -X PATCH -f state=closed",
+    "cd x && gh pr merge 1",
+    "sudo nixos-rebuild switch",
+  ])("denies %s", (cmd) => {
+    expect(bash(cmd)).not.toBeNull();
+  });
+
+  it.each([
+    "gh pr view 12 --json files",
+    "gh pr create --title 'fix: x' --body-file /tmp/b.md",
+    "gh pr comment 12 --body-file /tmp/b.md",
+    "gh pr edit 12 --body-file /tmp/b.md",
+    "gh pr checkout 12",
+    "gh pr diff 12",
+    "gh issue create --title 'bug' --body x",
+    "gh issue comment 114 --body-file /tmp/log.md",
+    "gh api repos/acme/app/pulls/12/comments",
+  ])("allows %s", (cmd) => {
+    expect(bash(cmd)).toBeNull();
+  });
+});
+
+describe("checkToolCall: git push", () => {
+  it.each([
+    "git push",
+    "git push -u origin HEAD",
+    "git push origin crew/backend/fix-x",
+    "git push -u origin crew/backend/fix-x",
+    "git push origin HEAD:crew/backend/fix-x",
+    "git push origin HEAD:refs/heads/crew/backend/fix-x",
+  ])("allows an author's %s", (cmd) => {
+    expect(bash(cmd)).toBeNull();
+  });
+
+  it.each([
+    "git push --force",
+    "git push -f origin crew/backend/x",
+    "git push --force-with-lease origin crew/backend/x",
+    "git push origin +crew/backend/x",
+    "git push origin main",
+    "git push origin HEAD:main",
+    "git push origin crew/security/x",
+    "git push origin --delete crew/backend/x",
+    "git push origin :crew/backend/x",
+    "git push --mirror",
+    "git push --all origin",
+    "make && git push origin main",
+  ])("denies an author's %s", (cmd) => {
+    expect(bash(cmd)).not.toBeNull();
+  });
+
+  it("denies the reviewer any push", () => {
+    expect(bash("git push", reviewer)).toMatch(/review/);
+  });
+});
+
+describe("checkToolCall: other tools", () => {
+  it("allows tools it has no rule for", () => {
+    expect(checkToolCall(ctx(), "WebSearch", { query: "x" })).toBeNull();
+    expect(checkToolCall(ctx(), "TodoWrite", { todos: [] })).toBeNull();
+  });
+
+  it("denies a malformed input to a guarded tool rather than allowing it", () => {
+    expect(checkToolCall(ctx(), "Edit", {})).not.toBeNull();
+    expect(checkToolCall(ctx(), "Bash", { command: 7 })).not.toBeNull();
+  });
+});

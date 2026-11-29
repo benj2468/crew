@@ -138,7 +138,16 @@ export const ConfigSchema = z.object({
   prompts: z.object({ preamble: z.string().optional(), authorPreamble: z.string().optional() }).default({}),
   roles: z.record(roleName, z.discriminatedUnion("kind", [author, reviewer])),
   /** Path sets that send an approved PR to a human whoever wrote it. */
-  gates: z.array(z.object({ name: z.string().min(1), paths: z.array(z.string()).min(1) })).default([]),
+  gates: z
+    .array(
+      z.object({
+        name: z.string().min(1),
+        paths: z.array(z.string()).min(1),
+        /** Extra instruction for the reviewer of a PR that trips this gate. */
+        note: z.string().optional(),
+      }),
+    )
+    .default([]),
   limits: z
     .object({
       wipPerRole: z.number().int().positive().default(2),

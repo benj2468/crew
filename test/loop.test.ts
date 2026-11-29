@@ -1,0 +1,306 @@
+import { describe, expect, it } from "vitest";
+import { labelEdits, runReview, runSweep, runWork, type LoopPorts } from "../src/loop.js";
+import type { PrRef } from "../src/plan.js";
+import type { RunResult, Task } from "../src/prompt.js";
+import type { PrSnapshot } from "../src/status.js";
+import { baseDoc, cfg } from "./fixtures.js";
+
+const doc = baseDoc();
+doc.agentLogins = ["crew-bot[bot]"];
+doc.roles.principal.title = "principal-engineer";
+const c = cfg(doc);
+const L = c.labels;
+
+/** An in-memory GitHub: open PRs that sessions and the loop change. */
+class FakeGitHub implements LoopPorts {
+  prs = new Map<number, PrSnapshot>();
+  comments: { pr: number; body: string }[] = [];
+  tasks: Task[] = [];
+  logs: string[] = [];
+  sleeps = 0;
+  #clock = Date.parse("2026-11-29T00:00:00Z");
+  #script: ((t: Task, gh: FakeGitHub) => RunResult | null)[] = [];
+
+  constructor(prs: Partial<PrSnapshot>[]) {
+    for (const p of prs) this.add(p);
+  }
+
+  add(over: Partial<PrSnapshot>) {
+    const pr: PrSnapshot = {
+      repo: "acme/app",
+      number: 1,
+      title: "feat: thing",
+      headRefName: "crew/backend/thing",
+      author: "crew-bot[bot]",
+      fromFork: false,
+      labels: ["crew::backend", L.needsReview],
+      reviews: [],
+      handbackAt: null,
+      headSha: "aaa001",
+      files: ["server/a.rs"],
+      lastWord: null,
+      ...over,
+    };
+    this.prs.set(pr.number, pr);
+  }
+
+  /** Queue what the next sessions do, in order. */
+  script(...steps: ((t: Task, gh: FakeGitHub) => RunResult | null)[]) {
+    this.#script.push(...steps);
+    return this;
+  }
+
+  now() {
+    this.#clock += 60_000;
+    return new Date(this.#clock).toISOString();
+  }
+
+  review(n: number, rest: string) {
+    const pr = this.prs.get(n)!;
+    pr.reviews = [...pr.reviews, { submittedAt: this.now(), body: `<!-- crew-review ${rest} -->\nreview text` }];
+  }
+
+  push(n: number, sha: string) {
+    this.prs.get(n)!.headSha = sha;
+  }
+
+  labelsOf(n: number) {
+    return [...this.prs.get(n)!.labels].sort();
+  }
+
+  // ports
+  async snapshots() {
+    return [...this.prs.values()].map((p) => structuredClone(p));
+  }
+  async snapshot(pr: PrRef) {
+    return structuredClone(this.prs.get(pr.number)!);
+  }
+  async editLabels(pr: PrRef, add: string[], remove: string[]) {
+    const p = this.prs.get(pr.number)!;
+    p.labels = [...p.labels.filter((l) => !remove.includes(l)), ...add.filter((l) => !p.labels.includes(l))];
+  }
+  async comment(pr: PrRef, body: string) {
+    this.comments.push({ pr: pr.number, body });
+  }
+  async session(task: Task) {
+    this.tasks.push(task);
+    const next = this.#script.shift();
+    if (!next) throw new Error(`unscripted session: ${JSON.stringify(task)}`);
+    return next(task, this);
+  }
+  async sleep() {
+    this.sleeps++;
+  }
+  log(line: string) {
+    this.logs.push(line);
+  }
+}
+
+const approve = (n = 1, extra = "") => (_t: Task, gh: FakeGitHub) => {
+  gh.review(n, `verdict=approve sha=${gh.prs.get(n)!.headSha}${extra}`);
+  return { kind: "reviewed", pr: n, verdict: "approve" } as RunResult;
+};
+const changes = (n = 1, extra = "") => (_t: Task, gh: FakeGitHub) => {
+  gh.review(n, `verdict=changes sha=${gh.prs.get(n)!.headSha}${extra}`);
+  return { kind: "reviewed", pr: n, verdict: "changes" } as RunResult;
+};
+const pushes = (n: number, sha: string) => (_t: Task, gh: FakeGitHub) => {
+  gh.push(n, sha);
+  return { kind: "updated", pr: n } as RunResult;
+};
+const noop = () => ({ kind: "noop" }) as RunResult;
+const modes = (gh: FakeGitHub) => gh.tasks.map((t) => t.mode);
+
+describe("labelEdits", () => {
+  it("removes every other state label and adds the wanted one", () => {
+    expect(labelEdits(c, ["crew::backend", L.changes, L.needsHuman], L.needsReview)).toEqual({
+      add: [L.needsReview],
+      remove: [L.changes, L.needsHuman],
+    });
+  });
+
+  it("is empty when the labels are already right", () => {
+    expect(labelEdits(c, ["crew::backend", L.approved], L.approved)).toEqual({ add: [], remove: [] });
+  });
+});
+
+describe("runReview", () => {
+  it("approves a clean PR in one review", async () => {
+    const gh = new FakeGitHub([{}]).script(approve());
+    await runReview(c, gh);
+    expect(gh.tasks).toEqual([
+      expect.objectContaining({ mode: "review", pr: { repo: "acme/app", number: 1 }, author: "backend", round: 1, restarts: 0, head: "aaa001" }),
+    ]);
+    expect(gh.labelsOf(1)).toEqual(["crew::approved", "crew::backend"]);
+    expect(gh.comments).toEqual([]);
+  });
+
+  it("adopts an unlabelled agent PR before reviewing it", async () => {
+    const gh = new FakeGitHub([{ labels: [] }]).script(approve());
+    await runReview(c, gh);
+    expect(gh.labelsOf(1)).toEqual(["crew::approved", "crew::backend"]);
+  });
+
+  it("ignores a stranger's fork on an agent branch", async () => {
+    const gh = new FakeGitHub([{ author: "mallory", fromFork: true }]);
+    await runReview(c, gh);
+    expect(gh.tasks).toEqual([]);
+  });
+
+  it("goes review → respond → review until approved", async () => {
+    const gh = new FakeGitHub([{}]).script(changes(), pushes(1, "bbb002"), approve());
+    await runReview(c, gh);
+    expect(modes(gh)).toEqual(["review", "respond", "review"]);
+    expect(gh.tasks[2]).toMatchObject({ round: 2, head: "bbb002" });
+    expect(gh.labelsOf(1)).toEqual(["crew::approved", "crew::backend"]);
+  });
+
+  it("re-reviews after the author acts on an approval's notes and pushes", async () => {
+    const gh = new FakeGitHub([{}]).script(approve(1, " notes=2"), pushes(1, "bbb002"), approve());
+    await runReview(c, gh);
+    expect(gh.tasks.map((t) => (t.mode === "notes" ? `notes final=${t.final}` : t.mode))).toEqual(["review", "notes final=false", "review"]);
+    expect(gh.labelsOf(1)).toEqual(["crew::approved", "crew::backend"]);
+  });
+
+  it("approves without another round when the author acts on notes without pushing", async () => {
+    const gh = new FakeGitHub([{}]).script(approve(1, " notes=1"), noop);
+    await runReview(c, gh);
+    expect(modes(gh)).toEqual(["review", "notes"]);
+    expect(gh.labelsOf(1)).toEqual(["crew::approved", "crew::backend"]);
+  });
+
+  it("on the last round, the notes run is final and is not re-reviewed", async () => {
+    const two = [1, 2].map((d) => ({ submittedAt: `2026-11-0${d}T00:00:00Z`, body: "<!-- crew-review verdict=changes sha=000 -->" }));
+    const gh = new FakeGitHub([{ reviews: two }]).script(approve(1, " notes=1"), pushes(1, "bbb002"));
+    await runReview(c, gh);
+    expect(gh.tasks[1]).toMatchObject({ mode: "notes", final: true });
+    expect(gh.labelsOf(1)).toEqual(["crew::approved", "crew::backend"]);
+  });
+
+  it("escalates when the author is blocked", async () => {
+    const gh = new FakeGitHub([{}]).script(changes(), () => ({ kind: "blocked", reason: "cargo cannot fetch" }));
+    await runReview(c, gh);
+    expect(gh.labelsOf(1)).toEqual(["crew::backend", "crew::needs-human"]);
+    expect(gh.comments[0]!.body).toMatch(/^🤖 \*\*orchestrator\*\*: stopping the agent loop on this PR: the author is blocked \(cargo cannot fetch\)/);
+    expect(gh.comments[0]!.body).toContain("Remove `crew::needs-human`");
+  });
+
+  it("escalates when the review posts no marker, after waiting for GitHub to catch up", async () => {
+    const gh = new FakeGitHub([{}]).script(() => ({ kind: "reviewed", pr: 1 }));
+    await runReview(c, gh);
+    expect(gh.sleeps).toBeGreaterThan(0);
+    expect(gh.labelsOf(1)).toEqual(["crew::backend", "crew::needs-human"]);
+    expect(gh.comments[0]!.body).toContain("posted no verdict marker");
+  });
+
+  it("escalates without a session when the cycle is already at the round cap", async () => {
+    const three = [1, 2, 3].map((d) => ({ submittedAt: `2026-11-0${d}T00:00:00Z`, body: "<!-- crew-review verdict=changes sha=000 -->" }));
+    const gh = new FakeGitHub([{ reviews: three }]);
+    await runReview(c, gh);
+    expect(gh.tasks).toEqual([]);
+    expect(gh.comments[0]!.body).toContain("it has had 3 review rounds");
+  });
+
+  it("hands the PR to a human when the last round still wants changes", async () => {
+    const two = [1, 2].map((d) => ({ submittedAt: `2026-11-0${d}T00:00:00Z`, body: "<!-- crew-review verdict=changes sha=000 -->" }));
+    const gh = new FakeGitHub([{ reviews: two }]).script(changes());
+    await runReview(c, gh);
+    expect(gh.labelsOf(1)).toEqual(["crew::backend", "crew::needs-human"]);
+    expect(gh.comments[0]!.body).toMatch(/handed it to a human after 3 rounds/);
+  });
+
+  it("restarts the cycle once when the reviewer asks, then carries on from round 1", async () => {
+    const two = [1, 2].map((d) => ({ submittedAt: `2026-11-0${d}T00:00:00Z`, body: "<!-- crew-review verdict=changes sha=000 -->" }));
+    const gh = new FakeGitHub([{ reviews: two }]).script(changes(1, " next=restart"), pushes(1, "bbb002"), approve());
+    await runReview(c, gh);
+    expect(modes(gh)).toEqual(["review", "respond", "review"]);
+    expect(gh.tasks[2]).toMatchObject({ round: 1, restarts: 1 });
+    expect(gh.comments.map((x) => x.body)).toEqual([expect.stringMatching(/restarted the review cycle \(restart 1 of 1\)/)]);
+    expect(gh.labelsOf(1)).toEqual(["crew::approved", "crew::backend"]);
+  });
+
+  it("escalates a second restart past restartsPerCycle", async () => {
+    const reviews = [
+      ...[1, 2].map((d) => ({ submittedAt: `2026-11-0${d}T00:00:00Z`, body: "<!-- crew-review verdict=changes sha=000 -->" })),
+      { submittedAt: "2026-11-03T00:00:00Z", body: "<!-- crew-review verdict=changes sha=000 next=restart -->" },
+      ...[4, 5].map((d) => ({ submittedAt: `2026-11-0${d}T00:00:00Z`, body: "<!-- crew-review verdict=changes sha=000 -->" })),
+    ];
+    const gh = new FakeGitHub([{ reviews }]).script(changes(1, " next=restart"));
+    await runReview(c, gh);
+    expect(gh.labelsOf(1)).toEqual(["crew::backend", "crew::needs-human"]);
+    expect(gh.comments[0]!.body).toMatch(/restart again, but all 1 restart\(s\) are used/);
+  });
+
+  it("sends an approved PR to a human when it leaves its lane or trips a gate", async () => {
+    const gh = new FakeGitHub([{ files: ["server/a.rs", "server/auth/k.rs"] }]).script(approve());
+    await runReview(c, gh);
+    expect(gh.tasks[0]).toMatchObject({ outOfLane: ["server/auth/k.rs"], gates: ["keys"] });
+    expect(gh.labelsOf(1)).toEqual(["crew::approved", "crew::backend", "crew::needs-human"]);
+    expect(gh.comments[0]!.body).toMatch(/approved this, but it needs a human's review before merging: .*outside the backend lane \(server\/auth\/k\.rs\).*keys/);
+  });
+
+  it("re-queues an approved PR whose head moved, and reviews it", async () => {
+    const gh = new FakeGitHub([
+      { labels: ["crew::backend", L.approved], reviews: [{ submittedAt: "2026-11-01T00:00:00Z", body: "<!-- crew-review verdict=approve sha=000 -->" }] },
+    ]).script(approve());
+    await runReview(c, gh);
+    expect(gh.tasks[0]).toMatchObject({ mode: "review", round: 2 });
+  });
+
+  it("leaves PRs waiting on a human alone", async () => {
+    const gh = new FakeGitHub([{ labels: ["crew::backend", L.needsHuman] }]);
+    await runReview(c, gh);
+    expect(gh.tasks).toEqual([]);
+  });
+
+  it("drives bug fixes first", async () => {
+    const gh = new FakeGitHub([
+      { number: 5, title: "feat: a" },
+      { number: 9, title: "fix: b", headRefName: "crew/backend/b" },
+    ]).script(approve(9), approve(5));
+    await runReview(c, gh);
+    expect(gh.tasks.map((t) => (t.mode === "review" ? t.pr.number : 0))).toEqual([9, 5]);
+  });
+});
+
+describe("runWork", () => {
+  it("runs the author, then reviews what it opened", async () => {
+    const gh = new FakeGitHub([]).script(
+      (_t, g) => {
+        g.add({ number: 7, labels: [], headRefName: "crew/backend/new" });
+        return { kind: "opened", pr: 7 };
+      },
+      approve(7),
+    );
+    await runWork(c, gh, "backend");
+    expect(gh.tasks[0]).toEqual({ mode: "work", role: "backend", open: 0 });
+    expect(modes(gh)).toEqual(["work", "review"]);
+    expect(gh.labelsOf(7)).toEqual(["crew::approved", "crew::backend"]);
+  });
+
+  it("starts no session at the WIP limit with nothing of the human's to answer", async () => {
+    const approved = { labels: ["crew::backend", L.approved], reviews: [{ submittedAt: "2026-11-01T00:00:00Z", body: "<!-- crew-review verdict=approve sha=aaa001 -->" }] };
+    const gh = new FakeGitHub([{ number: 1, ...approved }, { number: 2, ...approved }]);
+    await runWork(c, gh, "backend");
+    expect(gh.tasks).toEqual([]);
+    expect(gh.logs.join("\n")).toMatch(/WIP limit/);
+  });
+
+  it("still runs at the limit when the human has the last word", async () => {
+    const approved = { labels: ["crew::backend", L.approved], reviews: [{ submittedAt: "2026-11-01T00:00:00Z", body: "<!-- crew-review verdict=approve sha=aaa001 -->" }] };
+    const gh = new FakeGitHub([
+      { number: 1, ...approved },
+      { number: 2, ...approved, lastWord: { at: "2026-11-02T00:00:00Z", trust: "human" } },
+    ]).script(noop);
+    await runWork(c, gh, "backend");
+    expect(gh.tasks).toEqual([{ mode: "work", role: "backend", open: 2 }]);
+  });
+});
+
+describe("runSweep", () => {
+  it("runs the reviewer in sweep mode", async () => {
+    const gh = new FakeGitHub([]).script(noop);
+    await runSweep(c, gh);
+    expect(gh.tasks).toEqual([{ mode: "sweep" }]);
+  });
+});
