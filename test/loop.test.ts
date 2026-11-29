@@ -187,6 +187,14 @@ describe("runReview", () => {
     expect(gh.comments[0]!.body).toMatch(/\n\ncc @alice$/);
   });
 
+  it("leaves a PR as it was when the author's session fails without a result", async () => {
+    const gh = new FakeGitHub([{ labels: ["crew::backend", L.changes] }]).script(() => null);
+    await runReview(c, gh);
+    expect(modes(gh)).toEqual(["respond"]);
+    expect(gh.labelsOf(1)).toEqual(["crew::backend", "crew::changes"]);
+    expect(gh.comments).toEqual([]);
+  });
+
   it("escalates when the review posts no marker, after waiting for GitHub to catch up", async () => {
     const gh = new FakeGitHub([{}]).script(() => ({ kind: "reviewed", pr: 1 }));
     await runReview(c, gh);
