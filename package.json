@@ -17,6 +17,7 @@
     "crew": "tsx src/cli.ts"
   },
   "dependencies": {
+    "@octokit/auth-app": "^8.3.1",
     "@octokit/rest": "^22.0.1",
     "picomatch": "^4.0.7",
     "yaml": "^2.9.1",

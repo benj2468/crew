@@ -89,6 +89,11 @@ export const ConfigSchema = z.object({
    * the only authors whose review markers count; anyone else's are ignored.
    */
   agentLogins: z.array(z.string().min(1)).default([]),
+  /**
+   * How crew talks to GitHub. With `app`, as that GitHub App (its slug, e.g.
+   * `crew-benj2468`); without it, as the operator's own `gh` login.
+   */
+  github: z.object({ app: z.string().regex(/^[a-z0-9-]+$/, "an App slug").optional() }).default({}),
   backend: z.object({ kind: z.enum(BACKEND_KINDS).default("claude-login") }).default({ kind: "claude-login" }),
   review: z.object({ style: z.enum(REVIEW_STYLES).default("comments") }).default({ style: "comments" }),
   /** Branch prefix that attributes a PR to a role; must contain `{role}`. */
