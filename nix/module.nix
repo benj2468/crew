@@ -156,8 +156,8 @@ in
     enable = mkEnableOption "crew agent teams";
     package = mkOption {
       type = types.package;
-      default = pkgs.callPackage ./package.nix { };
-      defaultText = lib.literalMD "crew, built from its flake's source";
+      default = pkgs.crew or (pkgs.callPackage ./package.nix { });
+      defaultText = lib.literalExpression "pkgs.crew (crew's overlays.default), else crew built from this source";
       description = "The crew package.";
     };
     user = mkOption {

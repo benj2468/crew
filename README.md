@@ -39,8 +39,10 @@ crew built from this repo (`packages.default`). Each `schedule` entry becomes a
 and `review`, `sweep` and `poke` run themselves.
 
 ```nix
-# flake inputs: crew.url = "git+ssh://git@github.com/benj2468/crew";
+# flake inputs: crew.url = "github:benj2468/crew";
 imports = [ inputs.crew.nixosModules.default ];
+nixpkgs.overlays = [ inputs.crew.overlays.default ];  # pkgs.crew: the CLI, and the module's package
+environment.systemPackages = [ pkgs.crew ];           # crew status / dry-run / serve by hand
 services.crew = {
   enable = true;
   user = "alice";

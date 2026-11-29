@@ -13,11 +13,16 @@
       linux = nixpkgs.lib.filter (nixpkgs.lib.hasSuffix "-linux") systems;
     in
     {
+      # `pkgs.crew`, for a package set that wants the CLI (and the module's default).
+      overlays.default = final: _: { crew = final.callPackage ./nix/package.nix { }; };
+
       packages = forAll (pkgs: {
-        default = pkgs.callPackage ./nix/package.nix { };
+        default = (pkgs.extend self.overlays.default).crew;
       });
 
       # services.crew: a project's agent team on systemd user timers. See nix/module.nix.
+      # Its package defaults to `pkgs.crew` (this flake's overlay) when the
+      # system's package set has it, else builds crew from this source.
       nixosModules.default = ./nix/module.nix;
 
       devShells = forAll (pkgs: {
@@ -36,8 +41,8 @@
         system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
-          eval =
-            crew:
+          evalWith =
+            overlays: crew:
             nixpkgs.lib.nixosSystem {
               inherit system;
               modules = [
@@ -46,10 +51,14 @@
                   boot.isContainer = true;
                   system.stateVersion = "25.05";
                   users.users.alice.isNormalUser = true;
+                  nixpkgs.overlays = overlays;
                   services.crew = crew;
                 }
               ];
             };
+          eval = evalWith [ self.overlays.default ];
+          # Without the overlay the module still has a crew to run.
+          bare = (evalWith [ ] { enable = true; user = "alice"; }).config.services.crew.package;
           sys = eval {
             enable = true;
             user = "alice";
@@ -97,6 +106,8 @@
             assert expect "linger" sys.config.users.users.alice.linger true;
             assert expect "nix-ld for the SDK's binary" sys.config.programs.nix-ld.enable true;
             assert expect "unknown schedule key rejected" bad.success false;
+            assert expect "package is the overlay's pkgs.crew" sys.config.services.crew.package.drvPath sys.pkgs.crew.drvPath;
+            assert expect "package without the overlay" bare.name "crew-0.0.0";
             pkgs.writeText "crew-module-check" (
               builtins.toJSON (map exe [ "crew-demo-backend" "crew-demo-sweep" "crew-demo-poke" ])
             );
