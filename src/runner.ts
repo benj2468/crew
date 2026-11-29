@@ -24,6 +24,7 @@ import {
 } from "./github.js";
 import type { LoopPorts } from "./loop.js";
 import type { PrRef } from "./plan.js";
+import { pruneCaches } from "./prune.js";
 import { contextBlock, parseResult, systemPromptFrom, taskMessage } from "./prompt.js";
 import { endLine, ghWrapperScript, loopLogLine, runDirFor, sessionEnv, sessionStem, startLine, type SessionIdentity } from "./runtime.js";
 import { durationMs, runSession } from "./session.js";
@@ -90,8 +91,18 @@ export class Run implements LoopPorts {
 
     const wtParent = dirname(opts.worktrees.replaceAll("{role}", "x"));
     mkdirSync(wtParent, { recursive: true });
-    const { bavail, bsize } = statfsSync(wtParent);
-    const freeGb = (bavail * bsize) / 2 ** 30;
+    const free = () => {
+      const { bavail, bsize } = statfsSync(wtParent);
+      return (bavail * bsize) / 2 ** 30;
+    };
+    let freeGb = free();
+    const prune = config.env.prune;
+    if (prune && freeGb < prune.belowGb) {
+      // Under the lock: no session is building while the caches go.
+      const removed = pruneCaches(config, opts.worktrees);
+      freeGb = free();
+      run.log(`only had < ${prune.belowGb}G free: cleared ${removed.length} build cache(s), now ${freeGb.toFixed(1)}G`);
+    }
     const minFree = config.env.minFreeGb ?? 6;
     if (freeGb < minFree) throw new Error(`only ${freeGb.toFixed(1)}G free under ${wtParent} (< ${minFree}G); free space first`);
 

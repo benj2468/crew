@@ -95,7 +95,8 @@ export function startLine(agent: string, model: string, taskFirstLine: string): 
 
 /** The line that closes a session in `loop.log`: exit status, API-equivalent cost (`?` if unknown) and its RESULT line. */
 export function endLine(agent: string, exit: number, costUsd: number | null, result: string | null): string {
-  return `← ${agent} exit=${exit} api-equiv=$${costUsd === null ? "?" : costUsd} ${result ?? "<no RESULT line>"}`;
+  const cost = costUsd === null ? "?" : String(Math.round(costUsd * 1e4) / 1e4);
+  return `← ${agent} exit=${exit} api-equiv=$${cost} ${result ?? "<no RESULT line>"}`;
 }
 
 /** A cached installation token. */

@@ -175,6 +175,14 @@ export const ConfigSchema = z.object({
        * below twice this. Defaults to 6, wayfinder's MIN_FREE_GB.
        */
       minFreeGb: z.number().positive().optional(),
+      /**
+       * Build caches to clear from every role's worktree when free space is
+       * below `belowGb`, before a run gives up for lack of disk. `dirs` are
+       * worktree-relative globs, `*` matching within one path segment
+       * (wayfinder: `target/*\/incremental`). Pick caches that cost one slower
+       * build to lose, never compiled dependencies.
+       */
+      prune: z.object({ belowGb: z.number().positive(), dirs: z.array(z.string().min(1)).min(1) }).optional(),
     })
     .default({}),
 });
