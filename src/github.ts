@@ -106,8 +106,11 @@ export function toSnapshot(
     ...comments.map((c): [RawPost, string | undefined] => [c, c.created_at]),
     ...(extras.reviewComments ?? []).map((c): [RawPost, string | undefined] => [c, c.created_at]),
   ];
+  // The orchestrator's notices (escalations, restarts) are bookkeeping, not
+  // an answer: one posted after a human's comment must not hide that comment.
+  const notice = `${config.agentSignature} **orchestrator**`;
   for (const [post, at] of all) {
-    if (!at || !post.body) continue;
+    if (!at || !post.body || post.body.trimStart().startsWith(notice)) continue;
     const trust = classifyPost(config, post.user?.login, post.body);
     if (trust === "untrusted") continue;
     if (lastWord === null || Date.parse(at) > Date.parse(lastWord.at)) lastWord = { at, trust };

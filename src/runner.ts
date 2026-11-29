@@ -27,7 +27,7 @@ import type { PrRef } from "./plan.js";
 import { pruneCaches } from "./prune.js";
 import { linkShared } from "./shared.js";
 import { contextBlock, parseResult, systemPromptFrom, taskMessage } from "./prompt.js";
-import { endLine, ghWrapperScript, loopLogLine, runDirFor, sessionEnv, sessionStem, startLine, type SessionIdentity } from "./runtime.js";
+import { endLine, ghWrapperScript, gitEnv, loopLogLine, runDirFor, sessionEnv, sessionStem, startLine, type SessionIdentity } from "./runtime.js";
 import { durationMs, runSession } from "./session.js";
 import type { RunResult, Task } from "./task.js";
 
@@ -50,7 +50,12 @@ export interface RunOptions {
 }
 
 const git = (dir: string, ...args: string[]) =>
-  execFileSync("git", ["-C", dir, ...args], { encoding: "utf8", maxBuffer: 256 << 20, stdio: ["ignore", "pipe", "pipe"] });
+  execFileSync("git", ["-C", dir, ...args], {
+    encoding: "utf8",
+    maxBuffer: 256 << 20,
+    stdio: ["ignore", "pipe", "pipe"],
+    env: gitEnv(process.env),
+  });
 
 /** A file's contents in `root` at `ref`. */
 export function showAt(root: string, ref: string, path: string): string {

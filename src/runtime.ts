@@ -43,6 +43,26 @@ export interface SessionIdentity {
 }
 
 /**
+ * Git config, by environment, that takes GitHub over HTTPS with gh as the
+ * credential helper: an `ssh` remote (`git@github.com:…`) then works on a host
+ * or unit with no ssh, and pushes act as whoever gh acts as.
+ */
+const GIT_HTTPS = {
+  GIT_CONFIG_COUNT: "2",
+  GIT_CONFIG_KEY_0: "url.https://github.com/.insteadOf",
+  GIT_CONFIG_VALUE_0: "git@github.com:",
+  GIT_CONFIG_KEY_1: "credential.https://github.com.helper",
+  GIT_CONFIG_VALUE_1: "!gh auth git-credential",
+} as const;
+
+/** The environment for crew's own git calls: `base` plus {@link GIT_HTTPS}. */
+export function gitEnv(base: Readonly<Record<string, string | undefined>>): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(base)) if (v !== undefined) env[k] = v;
+  return Object.assign(env, GIT_HTTPS);
+}
+
+/**
  * A session's environment, from the operator's. Drops what must not leak in:
  * the operator's GitHub tokens, an activated venv, and Claude Code's own
  * nesting marker. Turns the operator's claude.ai connectors off (the session
@@ -54,11 +74,7 @@ export function sessionEnv(base: Readonly<Record<string, string | undefined>>, i
   for (const [k, v] of Object.entries(base)) if (v !== undefined) env[k] = v;
   for (const k of ["GH_TOKEN", "GITHUB_TOKEN", "VIRTUAL_ENV", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"]) delete env[k];
   env.ENABLE_CLAUDEAI_MCP_SERVERS = "false";
-  env.GIT_CONFIG_COUNT = "2";
-  env.GIT_CONFIG_KEY_0 = "url.https://github.com/.insteadOf";
-  env.GIT_CONFIG_VALUE_0 = "git@github.com:";
-  env.GIT_CONFIG_KEY_1 = "credential.https://github.com.helper";
-  env.GIT_CONFIG_VALUE_1 = "!gh auth git-credential";
+  Object.assign(env, GIT_HTTPS);
   if (id.binDir) env.PATH = env.PATH ? `${id.binDir}:${env.PATH}` : id.binDir;
   if (id.ghConfigDir) env.GH_CONFIG_DIR = id.ghConfigDir;
   if (id.git) {
