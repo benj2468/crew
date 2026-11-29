@@ -13,13 +13,16 @@ import { Octokit } from "@octokit/rest";
 import { installationsFor, loadAppCredentials, resolveAppDir, type AppCredentials } from "./appauth.js";
 import type { Config } from "./config.js";
 import type { ReviewPost } from "./markers.js";
-import { roleOfBranch, type PrSnapshot } from "./status.js";
+import { agentRoleOf, type PrSnapshot } from "./status.js";
 
 /** The fields of a REST pull request that crew reads. */
 export interface RawPull {
   number: number;
   title: string;
-  head: { ref: string };
+  /** Who opened it; null for a deleted account. */
+  user: { login: string } | null;
+  /** `repo` is null when the head repository (a fork) has been deleted. */
+  head: { ref: string; repo: { full_name: string } | null };
   labels: { name?: string }[];
 }
 
@@ -89,6 +92,9 @@ export function toSnapshot(
     number: pull.number,
     title: pull.title,
     headRefName: pull.head.ref,
+    author: pull.user?.login ?? null,
+    // A deleted head repo can only have been a fork: the project's own repo exists.
+    fromFork: pull.head.repo?.full_name !== repo,
     labels: pull.labels.flatMap((l) => (l.name ? [l.name] : [])),
     reviews: posts,
     handbackAt,
@@ -194,7 +200,10 @@ export async function fetchSnapshots(access: GitHubAccess, config: Config): Prom
     const octokit = access.forRepo(repo);
     const [owner, name] = repo.split("/") as [string, string];
     const pulls = await octokit.paginate(octokit.rest.pulls.list, { owner, repo: name, state: "open", per_page: 100 });
-    const agentPulls = pulls.filter((p) => roleOfBranch(config, p.head.ref) !== null);
+    // The full agent-PR rule, applied before any per-PR request: listing every
+    // page means a flood of strangers' PRs cannot hide an agent PR, and
+    // filtering here means each one costs no further calls.
+    const agentPulls = pulls.filter((p) => agentRoleOf(config, toSnapshot(config, repo, p, [], [], [])) !== null);
     const snaps = await Promise.all(
       agentPulls.map(async (p) => {
         const q = { owner, repo: name, per_page: 100 };

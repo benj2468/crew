@@ -166,6 +166,32 @@ that hands any stranger an instruction channel. In crew, a comment from
 anyone not in `humans` and not the App is quoted to agents as untrusted data
 and never triggers a run.
 
+The rules, all in `trust.ts`, `markers.ts` and `status.ts` and all tested
+against the attacks wayfinder's review found (wayfinder PR #163):
+
+- **One classification.** `classifyPost` says whether a post is `human`
+  (a `humans` login, unsigned), `team` (an `agentLogins` login, or a human's
+  login on a post signed `agentSignature`) or `untrusted` (anyone else,
+  whatever role or signature it claims). Every reader uses it: review state,
+  the poke trigger, agent log entries, and what a session's task message
+  shows.
+- **An agent PR** is a role branch of the project's own repo opened by a
+  trusted login. A fork's PR reports the fork's branch name, so the name alone
+  would let a stranger's code be checked out and built.
+- **A marker is a post's whole first line**, at most one per post, and counts
+  only from a trusted login. Anywhere else, a reviewer quoting PR text would
+  bring a forged one with it.
+- **Lists are complete.** crew pages through every open PR, so a flood of
+  strangers' PRs cannot push an agent PR out of view, and applies the agent-PR
+  rule before making any further request per PR.
+
+Still to build with the session loop (M1): the task message lists the agent
+PRs explicitly and shows other people's PRs and issues as `EXTERNAL` (number
+and author, no titles); crew's built-in preamble tells agents to check out
+only listed agent PRs and never to take an `EXTERNAL` issue as a task; and
+agent sessions run where they cannot read the human's or the App's
+credentials.
+
 Branch protection requires a human's review and does not let the App bypass
 it. Since the App, not the human, opens PRs, that review is a real one.
 

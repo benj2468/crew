@@ -7,6 +7,10 @@
  * ```
  *
  * `next=ben` (wayfinder's spelling) is read as `next=human`.
+ *
+ * A marker is a post's **first line, matched whole**, so a post carries at
+ * most one. Anywhere else it could be smuggled in: a reviewer quoting the PR
+ * description (which anyone can write) would bring a forged marker with it.
  */
 
 /** One reviewer verdict. */
@@ -35,19 +39,23 @@ export interface CycleCounts {
   restarts: number;
 }
 
-/** Every marker in `body` whose tag is one of `tags`, in order. Malformed lines are ignored. */
-export function parseMarkers(body: string, tags: readonly string[]): Marker[] {
+/**
+ * The marker on `body`'s first line, if that whole line is one with a tag in
+ * `tags`; otherwise null. Nothing past the first line is ever read.
+ */
+export function parseMarker(body: string, tags: readonly string[]): Marker | null {
+  const first = body.split("\n", 1)[0]!.replace(/\s+$/, "");
   // Tags are validated as kebab-case by the config schema, so they need no escaping.
   const re = new RegExp(
-    `<!--\\s*(?:${tags.join("|")})\\s+verdict=(approve|changes)\\s+sha=([0-9a-f]+)` +
-      `(?:\\s+notes=(\\d+))?(?:\\s+next=(restart|human|ben))?\\s*-->`,
-    "g",
+    `^<!--\\s*(?:${tags.join("|")})\\s+verdict=(approve|changes)\\s+sha=([0-9a-f]+)` +
+      `(?:\\s+notes=(\\d+))?(?:\\s+next=(restart|human|ben))?\\s*-->$`,
   );
-  return [...body.matchAll(re)].map(([, verdict, sha, notes, next]) => {
-    const m: Marker = { verdict: verdict as Marker["verdict"], sha: sha!, notes: notes ? Number(notes) : 0 };
-    if (next) m.next = next === "restart" ? "restart" : "human";
-    return m;
-  });
+  const match = re.exec(first);
+  if (!match) return null;
+  const [, verdict, sha, notes, next] = match;
+  const m: Marker = { verdict: verdict as Marker["verdict"], sha: sha!, notes: notes ? Number(notes) : 0 };
+  if (next) m.next = next === "restart" ? "restart" : "human";
+  return m;
 }
 
 /**
@@ -68,13 +76,13 @@ export function cycleCounts(
   let restarts = 0;
   for (const post of posts) {
     if (!(Date.parse(post.submittedAt) > since)) continue;
-    for (const m of parseMarkers(post.body, tags)) {
-      if (m.next === "restart") {
-        restarts++;
-        rounds = 0;
-      } else {
-        rounds++;
-      }
+    const m = parseMarker(post.body, tags);
+    if (m === null) continue;
+    if (m.next === "restart") {
+      restarts++;
+      rounds = 0;
+    } else {
+      rounds++;
     }
   }
   return { rounds, restarts };

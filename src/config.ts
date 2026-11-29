@@ -90,6 +90,12 @@ export const ConfigSchema = z.object({
    */
   agentLogins: z.array(z.string().min(1)).default([]),
   /**
+   * What every agent post starts with. Only matters while agents post as a
+   * human's account: it is then the one difference between the human's word
+   * and an agent's (see `trust.ts`).
+   */
+  agentSignature: z.string().min(1).default("🤖"),
+  /**
    * How crew talks to GitHub. With `app`, as that GitHub App (its slug, e.g.
    * `crew-benj2468`); without it, as the operator's own `gh` login.
    */

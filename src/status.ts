@@ -4,7 +4,8 @@
  * module {@link PrSnapshot}s.
  */
 import { authors, branchPrefixFor, type Config } from "./config.js";
-import { cycleCounts, parseMarkers, type Marker, type ReviewPost } from "./markers.js";
+import { cycleCounts, parseMarker, type Marker, type ReviewPost } from "./markers.js";
+import { isTrustedLogin } from "./trust.js";
 
 /** Everything `status` needs to know about one open PR. */
 export interface PrSnapshot {
@@ -13,6 +14,10 @@ export interface PrSnapshot {
   number: number;
   title: string;
   headRefName: string;
+  /** Login of the account that opened the PR (REST form: an App is `name[bot]`), or null if deleted. */
+  author: string | null;
+  /** Whether the head branch lives in another repository (a fork). */
+  fromFork: boolean;
   labels: readonly string[];
   /** Posts that may carry a review marker, oldest first. */
   reviews: readonly ReviewPost[];
@@ -45,6 +50,19 @@ export function roleOfBranch(config: Config, branch: string): string | null {
 }
 
 /**
+ * The author role a PR belongs to, or null if it is not an agent PR.
+ *
+ * The branch name is not enough: a fork's PR reports the fork's branch name,
+ * so a stranger can name theirs `crew/<role>/…`, and an agent PR gets checked
+ * out and built. An agent PR is on a role's branch *of the project's own
+ * repo*, opened by a human or one of `agentLogins`.
+ */
+export function agentRoleOf(config: Config, pr: PrSnapshot): string | null {
+  if (pr.fromFork || !isTrustedLogin(config, pr.author)) return null;
+  return roleOfBranch(config, pr.headRefName);
+}
+
+/**
  * The loop state from a PR's labels. When several state labels are present
  * the strongest wins: needs-human, then approved, changes, needs-review.
  */
@@ -63,9 +81,9 @@ export function loopState(config: Config, labels: readonly string[]): LoopState 
 export function computeStatus(config: Config, prs: readonly PrSnapshot[]): PrStatus[] {
   const rows: PrStatus[] = [];
   for (const pr of prs) {
-    const role = roleOfBranch(config, pr.headRefName);
+    const role = agentRoleOf(config, pr);
     if (role === null) continue;
-    const markers = pr.reviews.flatMap((r) => parseMarkers(r.body, config.markerTags));
+    const markers = pr.reviews.flatMap((r) => parseMarker(r.body, config.markerTags) ?? []);
     rows.push({
       repo: pr.repo,
       number: pr.number,
