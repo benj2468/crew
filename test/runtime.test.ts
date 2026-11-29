@@ -1,7 +1,11 @@
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseLoopLog } from "../src/dashboard/runs.js";
 import {
   endLine,
+  findOnPath,
   gitEnv,
   ghWrapperScript,
   loopLogLine,
@@ -31,7 +35,10 @@ describe("wrapCommand", () => {
   it("puts a bin dir back at the front of PATH inside the shell, which may have its own gh", () => {
     const { command, args } = wrapCommand({ scope: false, enter: "nix develop {worktree} --command", worktree: "/w", binDir: "/run/bin" }, "claude", []);
     expect(command).toBe("nice");
-    expect(args).toEqual(["-n", "10", "nix", "develop", "/w", "--command", "bash", "-c", 'PATH="$1:$PATH"; shift; exec "$@"', "_", "/run/bin", "claude"]);
+    expect(args).toEqual([
+      "-n", "10", "nix", "develop", "/w", "--command",
+      "bash", "--norc", "--noprofile", "-c", 'PATH="$1:$PATH"; shift; exec "$@"', "_", "/run/bin", "claude",
+    ]);
   });
 
   it("without a scope, memory cap or shell, is just nice", () => {
@@ -72,6 +79,20 @@ describe("sessionEnv", () => {
     expect(env.GIT_AUTHOR_NAME).toBe("crew-x[bot]");
     expect(env.GIT_COMMITTER_EMAIL).toBe("42+crew-x[bot]@users.noreply.github.com");
     expect(env.CARGO_BUILD_JOBS).toBe("2");
+  });
+});
+
+describe("findOnPath", () => {
+  it("finds the first executable of that name on PATH, without a shell", () => {
+    const root = mkdtempSync(join(tmpdir(), "crew-path-"));
+    for (const d of ["a", "b", "c"]) mkdirSync(join(root, d));
+    writeFileSync(join(root, "a", "gh"), "not executable", { mode: 0o644 });
+    writeFileSync(join(root, "b", "gh"), "#!/bin/sh\n", { mode: 0o755 });
+    writeFileSync(join(root, "c", "gh"), "#!/bin/sh\n", { mode: 0o755 });
+    const PATH = ["", join(root, "missing"), join(root, "a"), join(root, "b"), join(root, "c")].join(":");
+    expect(findOnPath("gh", PATH)).toBe(join(root, "b", "gh"));
+    expect(findOnPath("nope", PATH)).toBeNull();
+    expect(findOnPath("gh", undefined)).toBeNull();
   });
 });
 
