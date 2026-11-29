@@ -28,8 +28,7 @@ a second, real project would need.
 - **Claude Managed Agents** hosts the loop and a sandbox per session, with
   scheduled deployments and multi-agent workflows. It bills API tokens plus
   session runtime, where crew is built to run on a Claude subscription on a
-  box you already have. Revisit once the cost picture is known (see Open
-  questions).
+  box you already have. A possible later backend (see Future).
 
 ## Concepts
 
@@ -53,6 +52,10 @@ project: wayfinder
 repos:
   - benj2468/wayfinder            # first entry is the control repo
 humans: [benj2468]
+backend:
+  kind: claude-login              # see "Backends"
+review:
+  style: comments                 # or: github-review; see "Communication"
 env:
   enter: nix develop {worktree} --command   # wraps every session
   memoryMax: 4500M
@@ -116,7 +119,19 @@ Agents never talk to each other directly. Every channel is a GitHub object a
 human can read:
 
 - **PR threads** carry review and response. The reviewer's verdict is the
-  marker; the author answers each point with a fix or a reason.
+  marker; the author answers each point with a fix or a reason. How the
+  reviewer posts is `review.style`:
+  - `comments` (default): one PR comment holding the marker and numbered
+    points, each pointing at code with a permalink pinned to the reviewed
+    commit (`blob/<sha>/<path>#L10-L24`). The readers are agents, so a link
+    that survives later pushes matters more than GitHub's review UI.
+  - `github-review`: a real review (approve or request changes) with inline
+    comments on the diff. The marker still carries the verdict, and agent
+    approvals must not count toward branch protection: require a human's
+    review through CODEOWNERS, and never let the App bypass it.
+
+  The orchestrator reads the verdict from the marker in both styles, so the
+  rest of the loop does not change with the setting.
 - **One log issue per role** carries a Done/Next/Blocked comment per run.
   Every author reads the others' latest entries before choosing work, which is
   how two lanes avoid colliding.
@@ -218,9 +233,28 @@ crew dry-run <cmd>   print every decision and GitHub write, do none
 ```
 
 Scheduling stays outside crew (systemd timers, cron) at first; crew prints the
-unit files for its `schedule:` block. Auth: `CLAUDE_CODE_OAUTH_TOKEN` from
-`claude setup-token` for the subscription, and the App's private key, both
+unit files for its `schedule:` block. GitHub auth is the App's private key,
 passed with systemd `LoadCredential=`.
+
+### Backends
+
+Where a session's Claude usage comes from is a pluggable `backend`, behind one
+narrow interface (start a session with a prompt, options and a working
+directory; stream its messages; return a structured result and a cost
+estimate). The roles and the loop never know which backend they ran on.
+
+| `backend.kind` | Credential | Billed to |
+|---|---|---|
+| `claude-login` (the starter) | the operator's own `claude login` on the host | that Claude account's Pro/Max plan |
+| `oauth-token` | `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`, via `LoadCredential=` | the same plan, without an interactive login on the box |
+| `api-key` | `ANTHROPIC_API_KEY` | the API account, per token |
+
+`claude-login` is enough for M1, since wayfinder already runs that way. Every
+run logs its `total_cost_usd`. On a subscription that figure is an
+API-equivalent estimate, not a charge, but it is the only per-run number
+there is, and the plan's usage page is the authority on limits. A backend may
+also set a per-role model override, so a cheap backend can run the authors
+while the reviewer stays on a stronger model.
 
 The deployment target is a dedicated, disposable box (the free Oracle A1
 shape), never a machine holding anything more valuable than the App key and
@@ -237,15 +271,15 @@ the Claude token. Losing it costs a key rotation.
 4. **M4: event triggers.** Replace polling with webhooks or Actions
    (`issue_comment`, `pull_request_review`) where the host can receive them.
 
-## Open questions
+## Decided
 
-- **Billing.** Whether headless runs draw from the subscription's normal
-  limits or a separate allowance has changed before. crew should log each
-  run's `total_cost_usd` (an API-equivalent estimate) and the human should
-  check the account's usage page.
-- **Managed Agents as a backend.** If the cost works out, a hosted sandbox
-  per session would replace layer 4 entirely. Keep the run interface narrow
-  enough that the backend can be swapped.
-- **Where reviewer approval lives.** With the App, the reviewer could submit a
-  real GitHub review instead of a comment marker. That would make agent
-  approval visible in GitHub's UI, but must not satisfy branch protection.
+- **Billing** follows the backend: a Pro/Max login bills the plan, an API key
+  bills per token. crew logs the per-run estimate either way.
+- **Review style** is configurable (`review.style`), defaulting to PR comments
+  with commit-pinned code links.
+
+## Future
+
+- **Managed Agents as a backend.** A hosted sandbox per session would replace
+  layer 4. Not now. The backend interface is kept narrow so it can be added
+  without touching the loop.
