@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkToolCall, type PolicyContext } from "../src/policy.js";
+import { answerPrompt, checkToolCall, type PolicyContext } from "../src/policy.js";
 import { cfg } from "./fixtures.js";
 
 const c = cfg();
@@ -160,6 +160,19 @@ describe("checkToolCall: git push", () => {
 
   it("denies the reviewer any push", () => {
     expect(bash("git push", reviewer)).toMatch(/review/);
+  });
+});
+
+describe("answerPrompt", () => {
+  it("allows a call crew's policy allows, unchanged", () => {
+    expect(answerPrompt(ctx(), "Bash", { command: "git status -sb" })).toEqual({ behavior: "allow", updatedInput: { command: "git status -sb" } });
+  });
+
+  it("denies a call crew's policy refuses, saying why and that no one will answer", () => {
+    const a = answerPrompt(ctx(), "Bash", { command: "gh pr merge 3" });
+    expect(a.behavior).toBe("deny");
+    expect(a.behavior === "deny" && a.message).toMatch(/merge/);
+    expect(a.behavior === "deny" && a.message).toMatch(/no one/i);
   });
 });
 
