@@ -6,9 +6,11 @@
  * fetch functions only page through the REST API and hand it the results.
  */
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { createAppAuth } from "@octokit/auth-app";
 import { Octokit } from "@octokit/rest";
-import { installationsFor, type AppCredentials } from "./appauth.js";
+import { installationsFor, loadAppCredentials, resolveAppDir, type AppCredentials } from "./appauth.js";
 import type { Config } from "./config.js";
 import type { ReviewPost } from "./markers.js";
 import { roleOfBranch, type PrSnapshot } from "./status.js";
@@ -165,6 +167,17 @@ export async function appAccess(config: Config, creds: AppCredentials): Promise<
     login: `${creds.slug}[bot]`,
     app: { slug: creds.slug, permissions: { ...(app.permissions as Record<string, string>) } },
   };
+}
+
+/**
+ * GitHub access for `config`: as its App when it names one (credentials from
+ * `$CREW_APP_DIR` or `~/.config/crew/apps/<slug>/`), else as the operator.
+ */
+export async function configAccess(config: Config): Promise<GitHubAccess> {
+  const slug = config.github.app;
+  if (!slug) return operatorAccess();
+  const dir = resolveAppDir(slug, process.env, homedir());
+  return appAccess(config, loadAppCredentials(dir, slug, (p) => readFileSync(p, "utf8")));
 }
 
 /** Access as the operator (`gh` login or `GH_TOKEN`), for configs that name no App. */

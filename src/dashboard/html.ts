@@ -24,7 +24,19 @@ export class SafeHtml {
 
 /** Escape text for an HTML text node or a double- or single-quoted attribute value. */
 export function escapeHtml(s: string): string {
-  throw new Error("not implemented");
+  return s
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function render(v: HtmlValue): string {
+  if (v === null || v === undefined || v === false) return "";
+  if (v instanceof SafeHtml) return v.value;
+  if (Array.isArray(v)) return v.map(render).join("");
+  return escapeHtml(String(v));
 }
 
 /**
@@ -36,7 +48,11 @@ export type HtmlValue = string | number | SafeHtml | null | undefined | false | 
 
 /** Tagged template: the literal parts are trusted markup, every interpolation is escaped. */
 export function html(strings: TemplateStringsArray, ...values: HtmlValue[]): SafeHtml {
-  throw new Error("not implemented");
+  let out = strings[0]!;
+  values.forEach((v, i) => {
+    out += render(v) + strings[i + 1]!;
+  });
+  return new SafeHtml(out);
 }
 
 /**

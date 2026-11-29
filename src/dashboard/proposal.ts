@@ -8,7 +8,7 @@
  * through the narrow {@link PrClient}, and it refuses any proposal that would
  * write the base branch or be mistaken for an agent's PR.
  */
-import type { Config } from "../config.js";
+import { branchPrefixFor, type Config } from "../config.js";
 
 /** One file the PR changes, as a path relative to the control repo's root. */
 export interface FileChange {
@@ -43,7 +43,17 @@ export interface Proposal {
  * adopts a human's config change as an agent's work.
  */
 export function proposalBranch(role: string, now: Date): string {
-  throw new Error("not implemented");
+  const stamp = now.toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-");
+  return `crew-config/${role}-${stamp}`;
+}
+
+/**
+ * Whether `path` is a plain path inside a repo: non-empty, relative, `/`
+ * separated, with no empty, `.` or `..` segment and no backslash or NUL.
+ */
+export function isRepoRelativePath(path: string): boolean {
+  if (path === "" || path.startsWith("/") || /[\\\0]/.test(path)) return false;
+  return path.split("/").every((seg) => seg !== "" && seg !== "." && seg !== "..");
 }
 
 /** Inputs for {@link prBody}. */
@@ -68,12 +78,41 @@ export interface BodyInput {
  * dashboard and that it takes effect only once merged to the default branch.
  */
 export function prBody(input: BodyInput): string {
-  throw new Error("not implemented");
+  const MAX = 20;
+  const list = (items: readonly string[], fmt: (s: string) => string = (s) => `- ${s}`) => {
+    const shown = items.slice(0, MAX).map(fmt);
+    if (items.length > MAX) shown.push(`- … and ${items.length - MAX} more`);
+    return shown.join("\n");
+  };
+  const code = (s: string) => `- \`${s.replaceAll("`", "'")}\``;
+  const out: string[] = [];
+  out.push("## Summary", "");
+  out.push(input.isNew ? `Adds the \`${input.role}\` role.` : `Updates the \`${input.role}\` role.`, "");
+  if (input.changes.length) out.push("## Changes", "", list(input.changes), "");
+  if (input.lane) {
+    const { gained, lost, after } = input.lane;
+    out.push("## Lane impact", "", `The lane owns ${after} file(s) after this change: +${gained.length}, -${lost.length}.`, "");
+    if (gained.length) out.push("Gains:", "", list(gained, code), "");
+    if (lost.length) out.push("Loses:", "", list(lost, code), "");
+  }
+  out.push("## crew check", "");
+  if (!input.introduced.length && !input.resolved.length) out.push("No change in `crew check` findings.", "");
+  if (input.introduced.length) out.push("Introduces:", "", list(input.introduced), "");
+  if (input.resolved.length) out.push("Resolves:", "", list(input.resolved), "");
+  out.push("## Files", "", list(input.files, code), "");
+  if (input.warnings.length) out.push("## Warnings", "", list(input.warnings), "");
+  out.push(
+    "---",
+    "",
+    "Made by a human through the crew dashboard. crew reads config and prompts only from the default branch, " +
+      "so this takes effect once a human merges it there. It is not an agent PR and the review loop does not track it.",
+  );
+  return out.join("\n") + "\n";
 }
 
 /** The PR title, Conventional-Commits style: `feat(crew): add the <role> role` or `chore(crew): update the <role> role`. */
 export function prTitle(role: string, isNew: boolean): string {
-  throw new Error("not implemented");
+  return isNew ? `feat(crew): add the ${role} role` : `chore(crew): update the ${role} role`;
 }
 
 /**
@@ -82,7 +121,17 @@ export function prTitle(role: string, isNew: boolean): string {
  * absolute, has an empty segment or a `..` segment.
  */
 export function proposalProblems(config: Config, p: Proposal): string[] {
-  throw new Error("not implemented");
+  const problems: string[] = [];
+  if (p.files.length === 0) problems.push("the proposal changes no files");
+  if (p.branch === p.base) problems.push(`the branch is the base branch (${p.base}); a proposal never writes the base`);
+  const prefix = Object.keys(config.roles)
+    .map((r) => branchPrefixFor(config, r))
+    .find((pre) => p.branch.startsWith(pre));
+  if (prefix !== undefined) problems.push(`the branch ${p.branch} is under the role prefix ${prefix}, so the loop would adopt it as agent work`);
+  for (const f of p.files) {
+    if (!isRepoRelativePath(f.path)) problems.push(`file path ${JSON.stringify(f.path)} is not a plain path inside the repo`);
+  }
+  return problems;
 }
 
 /** The GitHub operations a proposal needs, and no others. */
@@ -111,7 +160,23 @@ export interface Submitted {
  *   client's error, prefixed with the step that failed.
  */
 export async function submitProposal(client: PrClient, config: Config, p: Proposal): Promise<Submitted> {
-  throw new Error("not implemented");
+  const problems = proposalProblems(config, p);
+  if (problems.length) throw new Error(`refusing to submit: ${problems.join("; ")}`);
+  const step = async <T>(what: string, f: () => Promise<T>): Promise<T> => {
+    try {
+      return await f();
+    } catch (e) {
+      throw new Error(`${what}: ${(e as Error).message}`);
+    }
+  };
+  const sha = await step(`reading ${p.base}`, () => client.headSha(p.repo, p.base));
+  await step(`creating branch ${p.branch}`, () => client.createBranch(p.repo, p.branch, sha));
+  const files = p.files.map((f) => ({ path: f.path, content: f.after }));
+  const commit = await step(`committing to ${p.branch}`, () => client.commitFiles(p.repo, p.branch, p.commitMessage, files));
+  const pr = await step("opening the pull request", () =>
+    client.openPullRequest(p.repo, { title: p.title, body: p.body, head: p.branch, base: p.base }),
+  );
+  return { ...pr, commit };
 }
 
 /** One recorded {@link PrClient} call. */
@@ -131,15 +196,18 @@ export class RecordingPrClient implements PrClient {
   readonly calls: RecordedCall[] = [];
 
   async headSha(repo: string, branch: string): Promise<string> {
-    throw new Error("not implemented");
+    this.calls.push({ op: "headSha", repo, branch });
+    return "0".repeat(40);
   }
   async createBranch(repo: string, branch: string, sha: string): Promise<void> {
-    throw new Error("not implemented");
+    this.calls.push({ op: "createBranch", repo, branch, sha });
   }
   async commitFiles(repo: string, branch: string, message: string, files: readonly { path: string; content: string }[]): Promise<string> {
-    throw new Error("not implemented");
+    this.calls.push({ op: "commitFiles", repo, branch, message, paths: files.map((f) => f.path) });
+    return "1".repeat(40);
   }
   async openPullRequest(repo: string, pr: { title: string; body: string; head: string; base: string }): Promise<{ number: number; url: string }> {
-    throw new Error("not implemented");
+    this.calls.push({ op: "openPullRequest", repo, title: pr.title, head: pr.head, base: pr.base });
+    return { number: 0, url: `(not sent) https://github.com/${repo}/compare/${pr.base}...${pr.head}` };
   }
 }

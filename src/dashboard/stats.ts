@@ -47,8 +47,11 @@ export interface RoleStats {
  * is the name, else a role whose key is the name, else null.
  */
 export function agentToRole(config: Config, agent: string): string | null {
-  throw new Error("not implemented");
+  const entries = Object.entries(config.roles);
+  return entries.find(([, r]) => r.title === agent)?.[0] ?? (agent in config.roles ? agent : null);
 }
+
+const isAuthor = (config: Config, role: string | null): role is string => role !== null && config.roles[role]?.kind === "author";
 
 /**
  * Which author role each PR number belongs to. Sources, later ones winning:
@@ -57,7 +60,40 @@ export function agentToRole(config: Config, agent: string): string | null {
  * authoritative answer for open PRs).
  */
 export function prOwners(config: Config, runs: readonly Run[], statuses: readonly PrStatus[]): Map<number, string> {
-  throw new Error("not implemented");
+  const owners = new Map<number, string>();
+  // Oldest run first, so later attributions overwrite earlier ones.
+  const ordered = [...runs].sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt));
+  for (const run of ordered) {
+    for (const s of run.sessions) {
+      const role = agentToRole(config, s.agent);
+      if ((s.result.kind === "opened" || s.result.kind === "updated") && s.result.pr !== undefined && isAuthor(config, role)) {
+        owners.set(s.result.pr, role);
+      }
+    }
+  }
+  for (const run of ordered) {
+    for (const e of run.events) {
+      if (e.kind !== "adopted" || e.pr === undefined || e.agent === undefined) continue;
+      const role = agentToRole(config, e.agent);
+      if (isAuthor(config, role)) owners.set(e.pr, role);
+    }
+  }
+  for (const row of statuses) owners.set(row.number, row.role);
+  return owners;
+}
+
+function emptyStats(role: string): RoleStats {
+  return {
+    role,
+    sessions: 0,
+    results: { opened: 0, updated: 0, reviewed: 0, noop: 0, blocked: 0, none: 0 },
+    costUsd: 0,
+    costByDay: {},
+    blocked: [],
+    failed: [],
+    prSignals: [],
+    recent: [],
+  };
 }
 
 /**
@@ -71,5 +107,48 @@ export function roleStats(
   runs: readonly Run[],
   opts: { since?: string; statuses?: readonly PrStatus[] } = {},
 ): Map<string, RoleStats> {
-  throw new Error("not implemented");
+  const stats = new Map(Object.keys(config.roles).map((r) => [r, emptyStats(r)]));
+  const owners = prOwners(config, runs, opts.statuses ?? []);
+  const since = opts.since === undefined ? -Infinity : Date.parse(opts.since);
+  const newestFirst = [...runs]
+    .filter((r) => Date.parse(r.startedAt) >= since)
+    .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
+
+  // Signals are collected oldest first, so a role's list reads as a history.
+  const signals: { role: string; signal: PrSignal }[] = [];
+  for (const run of newestFirst) {
+    const day = run.startedAt.slice(0, 10);
+    const runSignals: { role: string; signal: PrSignal }[] = [];
+    for (const s of [...run.sessions].reverse()) {
+      const role = agentToRole(config, s.agent);
+      const st = role === null ? undefined : stats.get(role);
+      if (st) {
+        const ref = { runId: run.id, session: s };
+        st.sessions++;
+        st.results[s.result.kind]++;
+        if (s.costUsd !== undefined) {
+          st.costUsd += s.costUsd;
+          st.costByDay[day] = (st.costByDay[day] ?? 0) + s.costUsd;
+        }
+        if (s.result.kind === "blocked") st.blocked.push(ref);
+        if ((s.exit !== undefined && s.exit !== 0) || s.result.kind === "none") st.failed.push(ref);
+        st.recent.push(ref);
+      }
+      const r = s.result;
+      if (r.kind === "reviewed" && r.verdict === "changes" && r.pr !== undefined) {
+        const owner = owners.get(r.pr);
+        if (owner) runSignals.unshift({ role: owner, signal: { runId: run.id, at: s.endedAt ?? s.startedAt, pr: r.pr, kind: "changes", reason: "" } });
+      }
+    }
+    for (const e of run.events) {
+      if ((e.kind === "escalated" || e.kind === "flagged") && e.pr !== undefined) {
+        const owner = owners.get(e.pr);
+        if (owner) runSignals.push({ role: owner, signal: { runId: run.id, at: e.at, pr: e.pr, kind: e.kind, reason: e.text } });
+      }
+    }
+    runSignals.sort((a, b) => Date.parse(a.signal.at) - Date.parse(b.signal.at));
+    signals.unshift(...runSignals);
+  }
+  for (const { role, signal } of signals) stats.get(role)?.prSignals.push(signal);
+  return stats;
 }

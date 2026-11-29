@@ -111,7 +111,39 @@ export interface RunSource {
  * `<no RESULT line>` and undefined, is `none`.
  */
 export function parseResult(line: string | undefined): SessionResult {
-  throw new Error("not implemented");
+  const m = /RESULT:\s*(.*)$/.exec(line ?? "");
+  if (!m) return { kind: "none" };
+  const r = m[1]!.trim();
+  let x: RegExpExecArray | null;
+  if (r === "noop") return { kind: "noop" };
+  if ((x = /^(opened|updated) #(\d+)\b/.exec(r))) return { kind: x[1] as "opened" | "updated", pr: Number(x[2]) };
+  if ((x = /^reviewed #(\d+) (approve|changes)\b/.exec(r))) {
+    return { kind: "reviewed", pr: Number(x[1]), verdict: x[2] as "approve" | "changes" };
+  }
+  if ((x = /^blocked\b\s*(.*)$/.exec(r))) return { kind: "blocked", reason: x[1]! };
+  return { kind: "none" };
+}
+
+const LINE = /^(\d{4}-\d{2}-\d{2}T\S+) \[[^\]]*\] (.*)$/;
+const START = /^→ (\S+) \(([^)]*)\): (.*)$/;
+const END = /^← (\S+) exit=(\d+) (?:api-equiv|cost)=\$(\S+)\s*(.*)$/;
+
+function classify(at: string, msg: string): LoopEvent {
+  let m: RegExpExecArray | null;
+  if ((m = /^#(\d+) → (\S+)$/.exec(msg))) return { at, kind: "label", pr: Number(m[1]), label: m[2]!, text: msg };
+  if ((m = /^#(\d+) escalated: (.*)$/.exec(msg))) return { at, kind: "escalated", pr: Number(m[1]), text: m[2]! };
+  if ((m = /^#(\d+) flagged for \S+: (.*)$/.exec(msg))) return { at, kind: "flagged", pr: Number(m[1]), text: m[2]! };
+  if ((m = /^#(\d+): principal restarted/.exec(msg))) return { at, kind: "restart", pr: Number(m[1]), text: msg };
+  if ((m = /^adopting #(\d+)(?: \(([^)]+)\))?/.exec(msg))) {
+    const e: LoopEvent = { at, kind: "adopted", pr: Number(m[1]), text: msg };
+    if (m[2]) e.agent = m[2];
+    return e;
+  }
+  if ((m = /^(\S+) is at the WIP limit/.exec(msg))) return { at, kind: "wip-limit", agent: m[1]!, text: msg };
+  if (/^another run still holds the lock/.test(msg)) return { at, kind: "lock-skip", text: msg };
+  if (/^FATAL:/.test(msg)) return { at, kind: "fatal", text: msg };
+  if (/^WARN:|^warn:/.test(msg)) return { at, kind: "warn", text: msg };
+  return { at, kind: "other", text: msg };
 }
 
 /** What one `loop.log` says. */
@@ -132,7 +164,29 @@ export interface ParsedLoopLog {
  * skipped.
  */
 export function parseLoopLog(text: string): ParsedLoopLog {
-  throw new Error("not implemented");
+  const out: ParsedLoopLog = { sessions: [], events: [] };
+  for (const raw of text.split("\n")) {
+    const l = LINE.exec(raw);
+    if (!l) continue;
+    const [, at, msg] = l as unknown as [string, string, string];
+    out.startedAt ??= at;
+    let m: RegExpExecArray | null;
+    if ((m = START.exec(msg))) {
+      out.sessions.push({ agent: m[1]!, model: m[2]!, task: m[3]!, startedAt: at, result: { kind: "none" } });
+    } else if ((m = END.exec(msg))) {
+      const agent = m[1]!;
+      const s = out.sessions.findLast((x) => x.agent === agent && x.endedAt === undefined);
+      if (!s) continue;
+      s.endedAt = at;
+      s.exit = Number(m[2]);
+      const cost = Number(m[3]);
+      if (m[3] !== "?" && Number.isFinite(cost)) s.costUsd = cost;
+      s.result = parseResult(m[4]);
+    } else {
+      out.events.push(classify(at, msg));
+    }
+  }
+  return out;
 }
 
 /**
@@ -141,7 +195,15 @@ export function parseLoopLog(text: string): ParsedLoopLog {
  * agent's k-th stem in time order.
  */
 export function matchSessionIds(sessions: Session[], stems: readonly string[]): Session[] {
-  throw new Error("not implemented");
+  const byAgent = new Map<string, string[]>();
+  for (const stem of [...stems].sort()) {
+    const agent = stem.slice(7);
+    byAgent.set(agent, [...(byAgent.get(agent) ?? []), stem]);
+  }
+  return sessions.map((s) => {
+    const id = byAgent.get(s.agent)?.shift();
+    return id === undefined ? s : { ...s, id };
+  });
 }
 
 /** A run id in wayfinder's layout: `<YYYY-MM-DD>/<HHMMSS>-<cmd>`. */
@@ -167,19 +229,83 @@ export class WayfinderRunSource implements RunSource {
   }
 
   async listRuns(): Promise<Run[]> {
-    void readdir;
-    void readFile;
-    void stat;
-    void join;
-    void this.#dir;
-    throw new Error("not implemented");
+    const days = (await entries(this.#dir)).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d));
+    const ids: string[] = [];
+    for (const day of days) {
+      for (const run of await entries(join(this.#dir, day))) {
+        const id = `${day}/${run}`;
+        if (RUN_ID.test(id)) ids.push(id);
+      }
+    }
+    ids.sort().reverse();
+    const runs = await Promise.all(ids.map((id) => this.#load(id)));
+    return runs.filter((r): r is Run => r !== null);
   }
 
   async getRun(id: string): Promise<RunDetail | null> {
-    throw new Error("not implemented");
+    const run = await this.#load(id);
+    if (!run) return null;
+    const dir = join(this.#dir, id);
+    const tasks: Record<string, string> = {};
+    const stderr: Record<string, string> = {};
+    for (const f of await entries(dir)) {
+      const m = /^(\d{6}-[a-z0-9][a-z0-9-]*)\.(task|stderr)$/.exec(f);
+      if (!m) continue;
+      const text = await readText(join(dir, f), 1 << 20);
+      if (text !== null) (m[2] === "task" ? tasks : stderr)[m[1]!] = text;
+    }
+    return { ...run, tasks, stderr };
   }
 
   async readTranscript(runId: string, sessionId: string): Promise<string | null> {
-    throw new Error("not implemented");
+    if (!RUN_ID.test(runId) || !SESSION_ID.test(sessionId)) return null;
+    return readText(join(this.#dir, runId, `${sessionId}.jsonl`), MAX_TRANSCRIPT_BYTES);
+  }
+
+  async #load(id: string): Promise<Run | null> {
+    if (!RUN_ID.test(id)) return null;
+    const dir = join(this.#dir, id);
+    const files = await entries(dir, true);
+    if (files === null) return null;
+    const text = (await readText(join(dir, "loop.log"), 4 << 20)) ?? "";
+    const parsed = parseLoopLog(text);
+    const stems = files.filter((f) => f.endsWith(".task")).map((f) => f.slice(0, -".task".length)).filter((s) => SESSION_ID.test(s));
+    const sessions = matchSessionIds(parsed.sessions, stems);
+    const [day, rest] = id.split("/") as [string, string];
+    const startedAt = parsed.startedAt ?? `${day}T${rest.slice(0, 2)}:${rest.slice(2, 4)}:${rest.slice(4, 6)}`;
+    return {
+      id,
+      command: rest.slice(7),
+      startedAt,
+      sessions,
+      events: parsed.events,
+      costUsd: sessions.reduce((a, s) => a + (s.costUsd ?? 0), 0),
+      log: text.split("\n").filter((l) => l !== ""),
+    };
+  }
+}
+
+/** Directory entries, or `[]` (or null with `nullIfMissing`) when the directory is absent. */
+async function entries(dir: string, nullIfMissing: true): Promise<string[] | null>;
+async function entries(dir: string): Promise<string[]>;
+async function entries(dir: string, nullIfMissing = false): Promise<string[] | null> {
+  try {
+    return await readdir(dir);
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return nullIfMissing ? null : [];
+    throw e;
+  }
+}
+
+/** A file's text, or null if it is absent or larger than `max` bytes. */
+async function readText(path: string, max: number): Promise<string | null> {
+  try {
+    const s = await stat(path);
+    if (!s.isFile() || s.size > max) return null;
+    return await readFile(path, "utf8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw e;
   }
 }

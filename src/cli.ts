@@ -9,14 +9,17 @@ import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { Octokit } from "@octokit/rest";
+import { GitRef } from "./dashboard/project.js";
+import { WayfinderRunSource } from "./dashboard/runs.js";
+import { serveDashboard, type DashboardOptions } from "./dashboard/server.js";
 import { appManifest, defaultAppName, manifestFormHtml, manifestPostUrl, saveAppCredentials, type AppConversion, type AppOwner } from "./app.js";
 import { checkProject } from "./check.js";
 import { parseConfig, type Config, type RepoPath } from "./config.js";
-import { loadAppCredentials, permissionProblems, resolveAppDir } from "./appauth.js";
-import { appAccess, fetchSnapshots, operatorAccess, operatorOctokit, type GitHubAccess } from "./github.js";
+import { permissionProblems } from "./appauth.js";
+import { configAccess, fetchSnapshots, operatorOctokit, type GitHubAccess } from "./github.js";
 import { computeStatus, formatStatus } from "./status.js";
 
 const USAGE = `usage: crew <command> [options]
@@ -28,6 +31,8 @@ commands:
            create crew's GitHub App (manifest flow); saves its key under --dir
   app check
            the config's App is installed on every repo, with exactly crew's permissions
+  serve [--port 4177] [--ref <ref>] [--runs <dir>] [--runs-layout wayfinder]
+           the dashboard on 127.0.0.1 (design 02); reads config at the default branch
 
 options:
   --root <dir>             the control repo's checkout (default: .)
@@ -77,10 +82,7 @@ function cmdCheck(root: string, config: Config, checkouts: string[]): number {
 
 /** GitHub access for `config`: as its App when it names one, else as the operator. */
 async function access(config: Config): Promise<GitHubAccess> {
-  const slug = config.github.app;
-  if (!slug) return operatorAccess();
-  const dir = resolveAppDir(slug, process.env, homedir());
-  return appAccess(config, loadAppCredentials(dir, slug, (p) => readFileSync(p, "utf8")));
+  return configAccess(config);
 }
 
 /**
@@ -169,6 +171,37 @@ async function cmdAppCreate(opts: { name?: string; org?: string; port: string; d
   });
 }
 
+/**
+ * `crew serve`: the dashboard (design 02) on 127.0.0.1 only. Config and
+ * prompts are read at the control repo's default branch; a `--config`
+ * outside the repo is dev mode. Never writes the repo or GitHub.
+ */
+async function cmdServe(opts: { root: string; port: string; runs: string; layout: string; config?: string; ref?: string }): Promise<number> {
+  const port = Number(opts.port);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) fail(`--port ${opts.port}: not a port`);
+  if (opts.layout !== "wayfinder") fail(`--runs-layout ${opts.layout}: only "wayfinder" exists so far`);
+  const ref = opts.ref ?? GitRef.defaultRef(opts.root);
+  const dash: DashboardOptions = {
+    root: opts.root,
+    ref,
+    runs: new WayfinderRunSource(resolve(opts.runs)),
+    fetchStatus: async (config) => computeStatus(config, await fetchSnapshots(await access(config), config)),
+    log: (line) => process.stderr.write(`crew serve: ${line}\n`),
+  };
+  if (opts.config !== undefined) {
+    const abs = resolve(opts.config);
+    const rel = relative(opts.root, abs);
+    // A config inside the control repo is read at the ref like everything else, never from the working tree.
+    if (rel && !rel.startsWith("..") && !isAbsolute(rel)) dash.configPath = rel.split(sep).join("/");
+    else dash.externalConfig = abs;
+  }
+  await serveDashboard(dash, port);
+  console.log(`crew dashboard on http://127.0.0.1:${port}/ (loopback only), reading ${ref} of ${opts.root}`);
+  if (dash.externalConfig) console.log(`dev mode: config from ${dash.externalConfig}`);
+  console.log(`from another machine: ssh -N -L ${port}:127.0.0.1:${port} <this host>, then open http://localhost:${port}/`);
+  return new Promise(() => {});
+}
+
 async function main(argv: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
     args: argv,
@@ -179,8 +212,11 @@ async function main(argv: string[]): Promise<number> {
       checkout: { type: "string", multiple: true, default: [] },
       name: { type: "string" },
       org: { type: "string" },
-      port: { type: "string", default: "3999" },
+      port: { type: "string" },
       dir: { type: "string", default: join(homedir(), ".config", "crew", "apps") },
+      ref: { type: "string" },
+      runs: { type: "string", default: join(homedir(), ".local", "state", "wayfinder-agents", "runs") },
+      "runs-layout": { type: "string", default: "wayfinder" },
       help: { type: "boolean", short: "h" },
     },
   });
@@ -189,8 +225,18 @@ async function main(argv: string[]): Promise<number> {
     console.log(USAGE);
     return cmd || values.help ? 0 : 2;
   }
-  if (cmd === "app" && positionals[1] === "create") return cmdAppCreate(values);
+  if (cmd === "app" && positionals[1] === "create") return cmdAppCreate({ ...values, port: values.port ?? "3999" });
   const root = resolve(values.root);
+  if (cmd === "serve") {
+    return cmdServe({
+      root,
+      port: values.port ?? "4177",
+      runs: values.runs,
+      layout: values["runs-layout"],
+      ...(values.config !== undefined && { config: values.config }),
+      ...(values.ref !== undefined && { ref: values.ref }),
+    });
+  }
   const config = loadConfig(root, values.config);
   if (cmd === "app") {
     if (positionals[1] !== "check") fail(`unknown app command "${positionals[1] ?? ""}"\n${USAGE}`);
