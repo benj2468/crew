@@ -3,6 +3,8 @@
  * wrapped, what environment it gets, how its run is logged, and how its `gh`
  * acts as the App. The impure half (spawning, files, git) is `runner.ts`.
  */
+import { accessSync, constants, statSync } from "node:fs";
+import { join } from "node:path";
 
 /** How to wrap a session's process. Each layer is guardrail 4 of design 01 (host limits). */
 export interface WrapOptions {
@@ -26,9 +28,31 @@ export function wrapCommand(opts: WrapOptions, command: string, args: readonly s
   }
   argv.push("nice", "-n", "10");
   if (opts.enter) argv.push(...opts.enter.replaceAll("{worktree}", opts.worktree).split(/\s+/).filter(Boolean));
-  if (opts.binDir) argv.push("bash", "-c", 'PATH="$1:$PATH"; shift; exec "$@"', "_", opts.binDir);
+  // --norc --noprofile: spawned with a socket on stdin (as node and the SDK
+  // spawn), bash takes itself for a remote shell and sources /etc/bashrc,
+  // which on NixOS resets PATH and would drop everything `enter` put there.
+  if (opts.binDir) argv.push("bash", "--norc", "--noprofile", "-c", 'PATH="$1:$PATH"; shift; exec "$@"', "_", opts.binDir);
   argv.push(command, ...args);
   return { command: argv[0]!, args: argv.slice(1) };
+}
+
+/**
+ * The first executable named `name` on `path` (a PATH value), or null. Done
+ * here rather than with `command -v`, because a bash spawned under systemd can
+ * replace the PATH it was given with the login one (see {@link wrapCommand}).
+ */
+export function findOnPath(name: string, path: string | undefined): string | null {
+  for (const dir of (path ?? "").split(":")) {
+    if (!dir) continue;
+    const candidate = join(dir, name);
+    try {
+      accessSync(candidate, constants.X_OK);
+      if (statSync(candidate).isFile()) return candidate;
+    } catch {
+      // not here
+    }
+  }
+  return null;
 }
 
 /** What a session's environment adds when it acts as the App, and the host limits it passes on. */

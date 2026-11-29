@@ -27,7 +27,7 @@ import type { PrRef } from "./plan.js";
 import { pruneCaches } from "./prune.js";
 import { linkShared } from "./shared.js";
 import { contextBlock, parseResult, systemPromptFrom, taskMessage } from "./prompt.js";
-import { endLine, ghWrapperScript, gitEnv, loopLogLine, runDirFor, sessionEnv, sessionStem, startLine, type SessionIdentity } from "./runtime.js";
+import { endLine, findOnPath, ghWrapperScript, gitEnv, loopLogLine, runDirFor, sessionEnv, sessionStem, startLine, type SessionIdentity } from "./runtime.js";
 import { durationMs, runSession } from "./session.js";
 import type { RunResult, Task } from "./task.js";
 
@@ -126,7 +126,8 @@ export class Run implements LoopPorts {
       const ghConfigDir = join(stateDir, "gh-config");
       mkdirSync(binDir, { recursive: true });
       mkdirSync(ghConfigDir, { recursive: true });
-      const gh = execFileSync("bash", ["-c", "command -v gh"], { encoding: "utf8" }).trim();
+      const gh = findOnPath("gh", process.env.PATH);
+      if (!gh) throw new Error("gh is not on PATH; sessions need it to act as the App");
       writeFileSync(join(binDir, "gh"), ghWrapperScript({ tokenCommand: opts.tokenCommand, gh, ghConfigDir }), { mode: 0o755 });
       run.#identity = { binDir, ghConfigDir, git: await botIdentity(run.#access, config.repos[0]!, config.github.app) };
     }
