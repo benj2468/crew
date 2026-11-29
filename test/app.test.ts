@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   APP_PERMISSIONS,
   appManifest,
+  defaultAppName,
   manifestFormHtml,
   manifestPostUrl,
   saveAppCredentials,
@@ -31,6 +32,22 @@ describe("appManifest", () => {
 
   it("carries the name and URLs it was given", () => {
     expect(m).toMatchObject({ name: "crew-acme", url: "https://github.com/acme/crew", redirect_url: "http://localhost:3999/cb" });
+  });
+});
+
+describe("defaultAppName", () => {
+  // GitHub reserves App names that match an account (there is an @crew), so
+  // plain "crew" is always refused: the default must be per-owner.
+  it("names a user's App after the user", () => {
+    expect(defaultAppName({ kind: "user" }, "alice")).toBe("crew-alice");
+  });
+
+  it("names an organization's App after the organization", () => {
+    expect(defaultAppName({ kind: "org", login: "acme" }, "alice")).toBe("crew-acme");
+  });
+
+  it("refuses to fall back to the reserved bare name", () => {
+    expect(() => defaultAppName({ kind: "user" }, "")).toThrow(/--name/);
   });
 });
 

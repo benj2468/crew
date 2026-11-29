@@ -69,6 +69,18 @@ export function appManifest(opts: { name: string; url: string; redirectUrl: stri
   };
 }
 
+/**
+ * The App name to use when none is given: `crew-<owner>`. App names share a
+ * namespace with GitHub accounts and one called `crew` exists, so the bare
+ * name is always refused.
+ *
+ * @param login the operator's own login, used for a user-owned App.
+ * @throws if a user-owned App has no login to name it after.
+ */
+export function defaultAppName(_owner: AppOwner, _login: string): string {
+  throw new Error("not implemented");
+}
+
 /** The URL the manifest form posts to, carrying `state` for the callback to check. */
 export function manifestPostUrl(owner: AppOwner, state: string): string {
   const base =
