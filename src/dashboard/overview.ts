@@ -21,10 +21,20 @@ export interface OverviewInput {
   runs: readonly Run[];
   gh?: GhData;
   problems: readonly Problem[];
+  /** Free space where the agents build, if it could be read. */
+  disk?: DiskSpace;
+}
+
+/** Space on the filesystem holding the agents' worktrees. */
+export interface DiskSpace {
+  /** The path that was measured. */
+  path: string;
+  freeBytes: number;
+  totalBytes: number;
 }
 
 /** What kind of thing needs the manager. */
-export type AttentionKind = "question" | "sign-off" | "blocked" | "config" | "merge" | "stale" | "failed" | "spend";
+export type AttentionKind = "question" | "sign-off" | "blocked" | "config" | "merge" | "stale" | "failed" | "spend" | "disk";
 
 /** One entry in "What needs you". */
 export interface AttentionItem {

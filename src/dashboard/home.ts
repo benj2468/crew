@@ -24,6 +24,7 @@ const KIND_LABEL: Record<AttentionKind, string> = {
   stale: "Not running",
   failed: "Runs failing",
   spend: "Spending more than usual",
+  disk: "Disk space",
 };
 
 const HEALTH_LABEL = { ok: "doing fine", attention: "waiting for you", problem: "needs a look" } as const;

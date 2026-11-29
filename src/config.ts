@@ -152,6 +152,11 @@ export const ConfigSchema = z.object({
       enter: z.string().optional(),
       memoryMax: z.string().optional(),
       buildJobs: z.number().int().positive().optional(),
+      /**
+       * Free space (GB) below which a run refuses to start. The dashboard warns
+       * below twice this. Defaults to 6, wayfinder's MIN_FREE_GB.
+       */
+      minFreeGb: z.number().positive().optional(),
     })
     .default({}),
 });

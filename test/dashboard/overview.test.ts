@@ -140,6 +140,37 @@ describe("buildAttention", () => {
     // With no runs at all nothing is "stale": an agent that has never run is not overdue.
     expect(buildAttention(quiet)).toEqual([]);
   });
+
+  describe("disk", () => {
+    const GB = 1024 ** 3;
+    const quiet: OverviewInput = { config: c, now: NOW, runs: [], gh: { ...GH, statuses: [], posts: [], logs: {}, closed: [] }, problems: [] };
+    const disk = (freeGb: number) => ({ path: "/home/ben", freeBytes: freeGb * GB, totalBytes: 97 * GB });
+
+    it("is the most urgent item when agents cannot run for lack of space", () => {
+      const items = buildAttention({ ...input(), disk: disk(4.3) });
+      expect(items[0]).toMatchObject({ kind: "disk", title: expect.stringMatching(/agents can.t run/i) });
+      expect(items[0]!.why).toMatch(/4\.3 GB free/);
+      expect(items[0]!.why).toMatch(/6 GB/);
+    });
+
+    it("warns, less urgently, when space is getting low", () => {
+      const items = buildAttention({ ...quiet, disk: disk(9) });
+      expect(items).toEqual([expect.objectContaining({ kind: "disk", title: expect.stringMatching(/getting full/i) })]);
+      expect(items[0]!.urgency).toBeGreaterThan(buildAttention({ ...quiet, disk: disk(4) })[0]!.urgency);
+    });
+
+    it("says nothing with room to spare, or when the free space is unknown", () => {
+      expect(buildAttention({ ...quiet, disk: disk(27) })).toEqual([]);
+      expect(buildAttention(quiet)).toEqual([]);
+    });
+
+    it("follows the config's minimum", () => {
+      const doc = baseDoc();
+      doc.env = { minFreeGb: 20 };
+      const items = buildAttention({ ...quiet, config: cfg(doc), disk: disk(15) });
+      expect(items[0]).toMatchObject({ kind: "disk", title: expect.stringMatching(/agents can.t run/i) });
+    });
+  });
 });
 
 describe("agentCards", () => {
