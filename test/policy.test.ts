@@ -130,6 +130,11 @@ describe("checkToolCall: git push", () => {
     "git push -u origin crew/backend/fix-x",
     "git push origin HEAD:crew/backend/fix-x",
     "git push origin HEAD:refs/heads/crew/backend/fix-x",
+    "git push 2>&1 | tail -3",
+    "git push -u origin HEAD 2>&1",
+    "git push origin crew/backend/x > /tmp/push.log",
+    "git push origin crew/backend/x 2> /dev/null",
+    "git push origin crew/backend/x &>/dev/null",
   ])("allows an author's %s", (cmd) => {
     expect(bash(cmd)).toBeNull();
   });
@@ -147,6 +152,8 @@ describe("checkToolCall: git push", () => {
     "git push --mirror",
     "git push --all origin",
     "make && git push origin main",
+    "git push origin main 2>&1",
+    "git push origin main > /tmp/log",
   ])("denies an author's %s", (cmd) => {
     expect(bash(cmd)).not.toBeNull();
   });
