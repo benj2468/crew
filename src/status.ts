@@ -3,8 +3,8 @@
  * round count. Pure: the GitHub reads happen in `github.ts`, which hands this
  * module {@link PrSnapshot}s.
  */
-import type { Config } from "./config.js";
-import type { Marker, ReviewPost } from "./markers.js";
+import { authors, branchPrefixFor, type Config } from "./config.js";
+import { cycleCounts, parseMarkers, type Marker, type ReviewPost } from "./markers.js";
 
 /** Everything `status` needs to know about one open PR. */
 export interface PrSnapshot {
@@ -37,21 +37,54 @@ export interface PrStatus {
 }
 
 /** The author role a branch belongs to, from `branchPrefix`, or null. */
-export function roleOfBranch(_config: Config, _branch: string): string | null {
-  throw new Error("not implemented");
+export function roleOfBranch(config: Config, branch: string): string | null {
+  for (const [name] of authors(config)) {
+    if (branch.startsWith(branchPrefixFor(config, name))) return name;
+  }
+  return null;
 }
 
 /**
  * The loop state from a PR's labels. When several state labels are present
  * the strongest wins: needs-human, then approved, changes, needs-review.
  */
-export function loopState(_config: Config, _labels: readonly string[]): LoopState {
-  throw new Error("not implemented");
+export function loopState(config: Config, labels: readonly string[]): LoopState {
+  const L = config.labels;
+  const order: [string, LoopState][] = [
+    [L.needsHuman, "needs-human"],
+    [L.approved, "approved"],
+    [L.changes, "changes"],
+    [L.needsReview, "needs-review"],
+  ];
+  return order.find(([label]) => labels.includes(label))?.[1] ?? "untracked";
 }
 
 /** Status rows for the agent PRs among `prs`, sorted by repo then number. Non-agent PRs are dropped. */
-export function computeStatus(_config: Config, _prs: readonly PrSnapshot[]): PrStatus[] {
-  throw new Error("not implemented");
+export function computeStatus(config: Config, prs: readonly PrSnapshot[]): PrStatus[] {
+  const rows: PrStatus[] = [];
+  for (const pr of prs) {
+    const role = roleOfBranch(config, pr.headRefName);
+    if (role === null) continue;
+    const markers = pr.reviews.flatMap((r) => parseMarkers(r.body, config.markerTags));
+    rows.push({
+      repo: pr.repo,
+      number: pr.number,
+      title: pr.title,
+      role,
+      state: loopState(config, pr.labels),
+      ...cycleCounts(pr.reviews, pr.handbackAt, config.markerTags),
+      lastMarker: markers.at(-1) ?? null,
+    });
+  }
+  return rows.sort((a, b) => a.repo.localeCompare(b.repo) || a.number - b.number);
+}
+
+function showMarker(m: Marker | null): string {
+  if (m === null) return "none";
+  let s = `${m.verdict}@${m.sha.slice(0, 7)}`;
+  if (m.notes) s += `,notes=${m.notes}`;
+  if (m.next) s += `,next=${m.next}`;
+  return s;
 }
 
 /**
@@ -59,6 +92,16 @@ export function computeStatus(_config: Config, _prs: readonly PrSnapshot[]): PrS
  * `#n` for a one-repo project and `name#n` otherwise. No rows renders as
  * `no open agent PRs`.
  */
-export function formatStatus(_config: Config, _rows: readonly PrStatus[]): string {
-  throw new Error("not implemented");
+export function formatStatus(config: Config, rows: readonly PrStatus[]): string {
+  if (rows.length === 0) return "no open agent PRs";
+  const multi = config.repos.length > 1;
+  const cells = rows.map((r) => [
+    `${multi ? r.repo.split("/")[1] : ""}#${r.number}`,
+    config.roles[r.role]?.title ?? r.role,
+    r.state,
+    `rounds=${r.rounds} restarts=${r.restarts} last=${showMarker(r.lastMarker)}`,
+    r.title,
+  ]);
+  const widths = [0, 1, 2, 3].map((i) => Math.max(...cells.map((c) => c[i]!.length)));
+  return cells.map((c) => c.map((cell, i) => (i < 4 ? cell.padEnd(widths[i]!) : cell)).join("  ")).join("\n");
 }

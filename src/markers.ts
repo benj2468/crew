@@ -36,8 +36,18 @@ export interface CycleCounts {
 }
 
 /** Every marker in `body` whose tag is one of `tags`, in order. Malformed lines are ignored. */
-export function parseMarkers(_body: string, _tags: readonly string[]): Marker[] {
-  throw new Error("not implemented");
+export function parseMarkers(body: string, tags: readonly string[]): Marker[] {
+  // Tags are validated as kebab-case by the config schema, so they need no escaping.
+  const re = new RegExp(
+    `<!--\\s*(?:${tags.join("|")})\\s+verdict=(approve|changes)\\s+sha=([0-9a-f]+)` +
+      `(?:\\s+notes=(\\d+))?(?:\\s+next=(restart|human|ben))?\\s*-->`,
+    "g",
+  );
+  return [...body.matchAll(re)].map(([, verdict, sha, notes, next]) => {
+    const m: Marker = { verdict: verdict as Marker["verdict"], sha: sha!, notes: notes ? Number(notes) : 0 };
+    if (next) m.next = next === "restart" ? "restart" : "human";
+    return m;
+  });
 }
 
 /**
@@ -49,9 +59,23 @@ export function parseMarkers(_body: string, _tags: readonly string[]): Marker[] 
  * resets the round count.
  */
 export function cycleCounts(
-  _posts: readonly ReviewPost[],
-  _handbackAt: string | null,
-  _tags: readonly string[],
+  posts: readonly ReviewPost[],
+  handbackAt: string | null,
+  tags: readonly string[],
 ): CycleCounts {
-  throw new Error("not implemented");
+  const since = handbackAt === null ? -Infinity : Date.parse(handbackAt);
+  let rounds = 0;
+  let restarts = 0;
+  for (const post of posts) {
+    if (!(Date.parse(post.submittedAt) > since)) continue;
+    for (const m of parseMarkers(post.body, tags)) {
+      if (m.next === "restart") {
+        restarts++;
+        rounds = 0;
+      } else {
+        rounds++;
+      }
+    }
+  }
+  return { rounds, restarts };
 }

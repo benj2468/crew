@@ -6,7 +6,8 @@
  * branch's changed files are classified here, and the PR is labelled from that
  * answer rather than from what the agent says it did.
  */
-import type { Config, RepoPath } from "./config.js";
+import picomatch from "picomatch";
+import { authors, parsePathspec, type Config, type RepoPath } from "./config.js";
 
 /** A path claimed by more than one lane, outside `shared`. */
 export interface Overlap {
@@ -15,39 +16,70 @@ export interface Overlap {
   roles: string[];
 }
 
+/** A compiled pathspec. */
+type Matcher = (p: RepoPath) => boolean;
+
+/**
+ * Compile a pathspec. `dot: true` because a lane that owns `server/**` owns
+ * `server/.env.example` too; a dotfile is not a reason to fall out of a lane.
+ */
+export function compilePathspec(spec: string, repos: readonly string[]): Matcher {
+  const { repo, glob } = parsePathspec(spec, repos);
+  const match = picomatch(glob, { dot: true });
+  return (p) => p.repo === repo && match(p.path);
+}
+
+const any = (ms: readonly Matcher[], p: RepoPath) => ms.some((m) => m(p));
+
 /** Compiled lane, shared and gate matchers for one config. */
 export class Lanes {
-  constructor(_config: Config) {
-    throw new Error("not implemented");
+  readonly #lanes: { role: string; include: Matcher[]; exclude: Matcher[] }[];
+  readonly #shared: Matcher[];
+  readonly #gates: { name: string; paths: Matcher[] }[];
+
+  constructor(config: Config) {
+    const c = (s: string) => compilePathspec(s, config.repos);
+    this.#lanes = authors(config).map(([role, r]) => ({
+      role,
+      include: r.lane.include.map(c),
+      exclude: r.lane.exclude.map(c),
+    }));
+    this.#shared = config.shared.map(c);
+    this.#gates = config.gates.map((g) => ({ name: g.name, paths: g.paths.map(c) }));
   }
 
   /** Author roles whose lane includes `p` (and does not exclude it). */
-  ownersOf(_p: RepoPath): string[] {
-    throw new Error("not implemented");
+  ownersOf(p: RepoPath): string[] {
+    return this.#lanes.filter((l) => any(l.include, p) && !any(l.exclude, p)).map((l) => l.role);
   }
 
   /** Whether `p` is in `role`'s lane. */
-  inLane(_role: string, _p: RepoPath): boolean {
-    throw new Error("not implemented");
+  inLane(role: string, p: RepoPath): boolean {
+    return this.ownersOf(p).includes(role);
   }
 
   /** The files among `files` that are outside `role`'s lane, in input order. */
-  outOfLane(_role: string, _files: readonly RepoPath[]): RepoPath[] {
-    throw new Error("not implemented");
+  outOfLane(role: string, files: readonly RepoPath[]): RepoPath[] {
+    return files.filter((f) => !this.inLane(role, f));
   }
 
   /** Names of the gates `p` trips, in declaration order. */
-  gatesFor(_p: RepoPath): string[] {
-    throw new Error("not implemented");
+  gatesFor(p: RepoPath): string[] {
+    return this.#gates.filter((g) => any(g.paths, p)).map((g) => g.name);
   }
 
   /** Whether `p` matches a `shared` pathspec. */
-  isShared(_p: RepoPath): boolean {
-    throw new Error("not implemented");
+  isShared(p: RepoPath): boolean {
+    return any(this.#shared, p);
   }
 
   /** Every path in `files` that two or more lanes claim and `shared` does not cover. */
-  overlaps(_files: readonly RepoPath[]): Overlap[] {
-    throw new Error("not implemented");
+  overlaps(files: readonly RepoPath[]): Overlap[] {
+    const out: Overlap[] = [];
+    for (const path of files) {
+      const roles = this.ownersOf(path);
+      if (roles.length > 1 && !this.isShared(path)) out.push({ path, roles });
+    }
+    return out;
   }
 }

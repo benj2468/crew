@@ -5,6 +5,7 @@
  * cross-references between sections). Whatever needs the repo's files (do the
  * prompts exist, do lanes overlap on a real path) is `check.ts`'s job.
  */
+import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 
 /** Where a session's Claude usage comes from. See design 01, "Backends". */
@@ -140,8 +141,58 @@ export const ConfigSchema = z.object({
  * neither an author role nor a scheduled command; and any pathspec (lane,
  * `shared`, gate) naming a repo alias that `repos` does not declare.
  */
-export function parseConfig(_text: string): ParseResult {
-  throw new Error("not implemented");
+export function parseConfig(text: string): ParseResult {
+  let doc: unknown;
+  try {
+    doc = parseYaml(text);
+  } catch (e) {
+    return { ok: false, errors: [`not valid YAML: ${(e as Error).message}`] };
+  }
+  const parsed = ConfigSchema.safeParse(doc);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      errors: parsed.error.issues.map((i) => (i.path.length ? `${i.path.join(".")}: ${i.message}` : i.message)),
+    };
+  }
+  const config = parsed.data;
+  const errors = crossReferenceErrors(config);
+  return errors.length ? { ok: false, errors } : { ok: true, config };
+}
+
+function crossReferenceErrors(config: Config): string[] {
+  const errors: string[] = [];
+  const roles = Object.entries(config.roles);
+  if (!roles.some(([, r]) => r.kind === "reviewer")) {
+    errors.push("roles: at least one reviewer role is required");
+  }
+  const authorNames = new Set(roles.filter(([, r]) => r.kind === "author").map(([n]) => n));
+  for (const key of Object.keys(config.schedule)) {
+    if (!authorNames.has(key) && !(SCHEDULED_COMMANDS as readonly string[]).includes(key)) {
+      errors.push(`schedule.${key}: not an author role or one of ${SCHEDULED_COMMANDS.join(", ")}`);
+    }
+  }
+  for (const [where, spec] of pathspecsOf(config)) {
+    try {
+      parsePathspec(spec, config.repos);
+    } catch (e) {
+      errors.push(`${where}: ${(e as Error).message}`);
+    }
+  }
+  return errors;
+}
+
+/** Every pathspec in the config, with where it appears (for messages). */
+export function pathspecsOf(config: Config): [where: string, spec: string][] {
+  const out: [string, string][] = [];
+  for (const [name, role] of Object.entries(config.roles)) {
+    if (role.kind !== "author") continue;
+    role.lane.include.forEach((s, i) => out.push([`roles.${name}.lane.include.${i}`, s]));
+    role.lane.exclude.forEach((s, i) => out.push([`roles.${name}.lane.exclude.${i}`, s]));
+  }
+  config.shared.forEach((s, i) => out.push([`shared.${i}`, s]));
+  config.gates.forEach((g, gi) => g.paths.forEach((s, i) => out.push([`gates.${gi}.paths.${i}`, s])));
+  return out;
 }
 
 /**
@@ -151,16 +202,21 @@ export function parseConfig(_text: string): ParseResult {
  *
  * @throws if the alias names no declared repo.
  */
-export function parsePathspec(_spec: string, _repos: readonly string[]): Pathspec {
-  throw new Error("not implemented");
+export function parsePathspec(spec: string, repos: readonly string[]): Pathspec {
+  const m = /^([A-Za-z0-9._-]+):(.+)$/.exec(spec);
+  if (!m) return { repo: repos[0]!, glob: spec };
+  const [, alias, glob] = m as unknown as [string, string, string];
+  const repo = repos.find((r) => r.split("/")[1] === alias);
+  if (!repo) throw new Error(`unknown repo alias "${alias}" in pathspec "${spec}"`);
+  return { repo, glob };
 }
 
 /** The author roles, in declaration order. */
-export function authors(_config: Config): [string, AuthorRole][] {
-  throw new Error("not implemented");
+export function authors(config: Config): [string, AuthorRole][] {
+  return Object.entries(config.roles).filter((e): e is [string, AuthorRole] => e[1].kind === "author");
 }
 
 /** The branch prefix for one role, e.g. `crew/security/`. */
-export function branchPrefixFor(_config: Config, _role: string): string {
-  throw new Error("not implemented");
+export function branchPrefixFor(config: Config, role: string): string {
+  return config.branchPrefix.replaceAll("{role}", role);
 }
