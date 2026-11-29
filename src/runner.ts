@@ -217,6 +217,7 @@ export class Run implements LoopPorts {
         ...(this.#identity.binDir && { binDir: this.#identity.binDir }),
       },
       ...(this.#settingsPath && { settingsPath: this.#settingsPath }),
+      ...(process.env.CREW_CLAUDE_PATH && { executable: process.env.CREW_CLAUDE_PATH }),
       policy: {
         config,
         role,

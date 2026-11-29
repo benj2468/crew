@@ -25,6 +25,11 @@ export interface SessionSpec {
   /** A settings file layered over the project's (wayfinder: its agents' deny list). */
   settingsPath?: string;
   policy: PolicyContext;
+  /**
+   * The Claude Code executable. Default: the native binary the SDK ships for
+   * this platform (dynamically linked, so on NixOS it needs nix-ld).
+   */
+  executable?: string;
   /** Receives every SDK message as one JSON line (the dashboard reads these). */
   transcript: WriteStream;
   /** Receives the session process's stderr. */
@@ -82,6 +87,7 @@ export async function runSession(spec: SessionSpec): Promise<SessionOutcome> {
         strictMcpConfig: true,
         mcpServers: {},
         ...(spec.budgetUsd !== undefined && { maxBudgetUsd: spec.budgetUsd }),
+        ...(spec.executable && { pathToClaudeCodeExecutable: spec.executable }),
         env: spec.env,
         abortController: abort,
         hooks: { PreToolUse: [{ hooks: [guard], onFailure: "block" }] },

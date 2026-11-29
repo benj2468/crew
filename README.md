@@ -31,6 +31,40 @@ wayfinder's live team. `status` against it matches `run-loop.sh status`,
 and `dry-run` matches `DRY_RUN=1 run-loop.sh` for `review`, every `work <role>`
 and `poke`.
 
+## Deploy on NixOS
+
+The flake's `nixosModules.default` runs a team from systemd user timers, with
+crew built from this repo (`packages.default`). Each `schedule` entry becomes a
+`<unitPrefix><key>` service and timer: an author role runs `crew work <role>`,
+and `review`, `sweep` and `poke` run themselves.
+
+```nix
+# flake inputs: crew.url = "git+ssh://git@github.com/benj2468/crew";
+imports = [ inputs.crew.nixosModules.default ];
+services.crew = {
+  enable = true;
+  user = "alice";
+  projects.myproject = {
+    root = "/home/alice/src/myproject";           # its .crew/crew.yaml is read at origin/HEAD
+    authors = [ "backend" "frontend" ];           # the author roles in that crew.yaml
+    schedule = {
+      backend = "*-*-* *:00:00";
+      frontend = "*-*-* *:30:00";
+      sweep = "*-*-* 23:30:00";
+      poke = "*:0/3";
+    };
+    path = [ pkgs.cargo ];                        # whatever sessions' builds need
+  };
+};
+```
+
+The user needs a `claude login`, and the App's key in
+`~/.config/crew/apps/<slug>/` if the config names one. The module turns on
+linger, which each session's memory cap needs, and nix-ld, which the Agent
+SDK's native Claude Code binary needs. Set `services.crew.claudeExecutable`
+to run another Claude Code build instead. `nix flake check` evaluates the
+module against a sample project.
+
 ## Background
 
 Extracted from the agent team that runs on
