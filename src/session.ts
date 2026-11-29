@@ -7,7 +7,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import type { WriteStream } from "node:fs";
 import { query, type HookCallback, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import { checkToolCall, type PolicyContext } from "./policy.js";
+import { answerPrompt, checkToolCall, type PolicyContext } from "./policy.js";
 import { wrapCommand, type WrapOptions } from "./runtime.js";
 
 /** Everything one session needs. */
@@ -30,6 +30,8 @@ export interface SessionSpec {
    * this platform (dynamically linked, so on NixOS it needs nix-ld).
    */
   executable?: string;
+  /** Claude Code's permission mode. Default `auto`; tests use `default`, where every Bash call prompts. */
+  permissionMode?: "auto" | "default";
   /** Receives every SDK message as one JSON line (the dashboard reads these). */
   transcript: WriteStream;
   /** Receives the session process's stderr. */
@@ -48,6 +50,8 @@ export interface SessionOutcome {
   mcpServers: string[];
   /** Tool calls the policy refused. */
   denials: number;
+  /** Permission prompts crew answered (in place of a person): allowed, denied. */
+  prompts: { allowed: number; denied: number };
   /** Why it failed, when it did. */
   error?: string;
 }
@@ -61,7 +65,7 @@ export function durationMs(d: string): number {
 
 /** Run one session to completion (or its timeout) and report how it ended. Never throws for a session failure. */
 export async function runSession(spec: SessionSpec): Promise<SessionOutcome> {
-  const out: SessionOutcome = { exit: 1, costUsd: null, finalText: null, mcpServers: [], denials: 0 };
+  const out: SessionOutcome = { exit: 1, costUsd: null, finalText: null, mcpServers: [], denials: 0, prompts: { allowed: 0, denied: 0 } };
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), spec.timeoutMs);
 
@@ -93,7 +97,7 @@ export async function runSession(spec: SessionSpec): Promise<SessionOutcome> {
         cwd: spec.cwd,
         model: spec.model,
         systemPrompt: { type: "preset", preset: "claude_code", append: spec.systemPrompt },
-        permissionMode: "auto",
+        permissionMode: spec.permissionMode ?? "auto",
         // The project's settings and CLAUDE.md, never the operator's user-level ones.
         settingSources: ["project"],
         ...(spec.settingsPath && { settings: spec.settingsPath }),
@@ -104,6 +108,12 @@ export async function runSession(spec: SessionSpec): Promise<SessionOutcome> {
         env: spec.env,
         abortController: abort,
         hooks: { PreToolUse: [{ hooks: [guard], onFailure: "block" }] },
+        // Nobody answers a prompt in an unattended session: crew does.
+        canUseTool: async (toolName, input) => {
+          const answer = answerPrompt(spec.policy, toolName, input);
+          out.prompts[answer.behavior === "allow" ? "allowed" : "denied"]++;
+          return answer;
+        },
         spawnClaudeCodeProcess: (o) => {
           const w = wrapCommand({ ...spec.wrap, worktree: spec.cwd, ...(scopeUnit && { scopeUnit }) }, o.command, o.args);
           const child = spawn(w.command, w.args, { cwd: o.cwd, env: o.env, stdio: ["pipe", "pipe", "pipe"], signal: o.signal });

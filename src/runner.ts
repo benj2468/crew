@@ -250,6 +250,8 @@ export class Run implements LoopPorts {
     if (outcome.mcpServers.length) this.log(`WARN: ${title} session loaded MCP servers despite strictMcpConfig: ${outcome.mcpServers.join(", ")}`);
     if (outcome.error) this.log(`${title} session failed: ${outcome.error}`);
     if (outcome.denials) this.log(`${title}: the tool policy refused ${outcome.denials} call(s)`);
+    const { allowed, denied } = outcome.prompts;
+    if (allowed || denied) this.log(`${title}: crew answered ${allowed + denied} permission prompt(s): ${allowed} allowed, ${denied} denied`);
     const resultLine = (outcome.finalText ?? "").split("\n").filter((l) => l.startsWith("RESULT:")).at(-1) ?? null;
     this.log(endLine(title, outcome.exit, outcome.costUsd, resultLine));
     return parseResult(outcome.finalText ?? "");

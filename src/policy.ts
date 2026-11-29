@@ -185,3 +185,25 @@ export function checkToolCall(ctx: PolicyContext, toolName: string, input: unkno
       return checkBash(ctx, i);
   }
 }
+
+/** A permission prompt's answer, in the Agent SDK's `PermissionResult` shape. */
+export type PromptAnswer =
+  | { behavior: "allow"; updatedInput: Record<string, unknown> }
+  | { behavior: "deny"; message: string };
+
+/**
+ * Answer a permission prompt in an unattended session: the SDK's `canUseTool`.
+ *
+ * A call reaches here only when the permission mode would otherwise ask a
+ * person (in auto mode: a call its classifier could not clear on its own,
+ * often a harmless one, or any call while the classifier is unavailable).
+ * With nobody to ask, Claude Code treats the prompt as refused and tells the
+ * agent to "wait for the user", so harmless work (`git status`, a commit)
+ * stalls. crew stands in for that person with its own policy. A call the
+ * classifier denies outright never reaches here; it stays denied.
+ */
+export function answerPrompt(ctx: PolicyContext, toolName: string, input: Record<string, unknown>): PromptAnswer {
+  const reason = checkToolCall(ctx, toolName, input);
+  if (reason === null) return { behavior: "allow", updatedInput: input };
+  return { behavior: "deny", message: `${reason} (Answered by crew's policy: no one else will answer. Take another way, or end the run blocked.)` };
+}
