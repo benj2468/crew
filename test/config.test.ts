@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { stringify } from "yaml";
-import { authors, branchPrefixFor, parseConfig, parsePathspec, promptFiles } from "../src/config.js";
+import { authors, branchPrefixFor, parseConfig, parsePathspec, promptFiles, roleLabelFor } from "../src/config.js";
 import { baseDoc, cfg } from "./fixtures.js";
 
 function errorsOf(doc: Record<string, any>): string[] {
@@ -16,6 +16,7 @@ describe("parseConfig", () => {
     expect(c.review.style).toBe("comments");
     expect(c.branchPrefix).toBe("crew/{role}/");
     expect(c.labels.needsHuman).toBe("crew::needs-human");
+    expect(c.labels.role).toBe("crew::{role}");
     expect(c.markerTags).toEqual(["crew-review"]);
     expect(c.limits).toEqual({ wipPerRole: 2, roundsPerCycle: 3, restartsPerCycle: 1, runTimeout: "90m" });
     expect(c.roles.security).toMatchObject({ kind: "author", lane: { exclude: [] } });
@@ -30,6 +31,12 @@ describe("parseConfig", () => {
     const doc = baseDoc();
     doc.roles.backend.lane.include = [];
     expect(errorsOf(doc).join("\n")).toMatch(/roles\.backend\.lane\.include/);
+  });
+
+  it("requires the role label to name the role", () => {
+    const doc = baseDoc();
+    doc.labels = { role: "agent" };
+    expect(errorsOf(doc).join("\n")).toMatch(/labels\.role/);
   });
 
   it("requires at least one reviewer", () => {
@@ -122,5 +129,14 @@ describe("prompts", () => {
 
   it("throws for an unknown role", () => {
     expect(() => promptFiles(cfg(), "nobody")).toThrow(/nobody/);
+  });
+});
+
+describe("roleLabelFor", () => {
+  it("substitutes the role into the label template", () => {
+    const doc = baseDoc();
+    doc.labels = { role: "agent::{role}" };
+    expect(roleLabelFor(cfg(doc), "security")).toBe("agent::security");
+    expect(roleLabelFor(cfg(), "backend")).toBe("crew::backend");
   });
 });

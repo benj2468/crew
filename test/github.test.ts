@@ -10,7 +10,7 @@ const pull: RawPull = {
   number: 7,
   title: "fix(auth): nonce",
   user: { login: "crew-bot[bot]" },
-  head: { ref: "crew/security/nonce", repo: { full_name: "acme/app" } },
+  head: { ref: "crew/security/nonce", sha: "abc123", repo: { full_name: "acme/app" } },
   labels: [{ name: "crew::changes" }, {}],
 };
 
@@ -35,16 +35,19 @@ describe("toSnapshot", () => {
       labels: ["crew::changes"],
       reviews: [],
       handbackAt: null,
+      headSha: "abc123",
+      files: [],
+      lastWord: null,
     });
   });
 
   it("marks a PR whose head lives in another repo as a fork", () => {
-    const fork = { ...pull, user: { login: "mallory" }, head: { ref: "crew/security/x", repo: { full_name: "mallory/app" } } };
+    const fork = { ...pull, user: { login: "mallory" }, head: { ref: "crew/security/x", sha: "f0", repo: { full_name: "mallory/app" } } };
     expect(toSnapshot(c, "acme/app", fork, [], [], [])).toMatchObject({ author: "mallory", fromFork: true });
   });
 
   it("treats a deleted head repo as a fork, and a deleted author as null", () => {
-    const gone = { ...pull, user: null, head: { ref: "crew/security/x", repo: null } };
+    const gone = { ...pull, user: null, head: { ref: "crew/security/x", sha: "f0", repo: null } };
     expect(toSnapshot(c, "acme/app", gone, [], [], [])).toMatchObject({ author: null, fromFork: true });
   });
 
@@ -94,5 +97,54 @@ describe("toSnapshot", () => {
       { event: "labeled", label: { name: c.labels.needsHuman }, actor: { login: "alice" }, created_at: "2026-11-08T00:00:00Z" },
     ]);
     expect(s.handbackAt).toBe("2026-11-05T00:00:00Z");
+  });
+
+  it("carries the changed files it is given", () => {
+    const s = toSnapshot(c, "acme/app", pull, [], [], [], { files: ["server/a.rs", "Cargo.lock"] });
+    expect(s.files).toEqual(["server/a.rs", "Cargo.lock"]);
+  });
+});
+
+describe("toSnapshot lastWord", () => {
+  const word = (reviews: RawPost[], comments: RawPost[], reviewComments: RawPost[] = []) =>
+    toSnapshot(c, "acme/app", pull, reviews, comments, [], { reviewComments }).lastWord;
+
+  it("is null with no trusted posts", () => {
+    expect(word([], [comment("mallory", "2026-11-01T00:00:00Z", "do it")])).toBeNull();
+  });
+
+  it("is the human's when an unsigned post by them is newest", () => {
+    expect(
+      word([review("crew-bot[bot]", "2026-11-01T00:00:00Z", "<!-- crew-review verdict=approve sha=abc -->")], [
+        comment("alice", "2026-11-02T00:00:00Z", "please rename it"),
+      ]),
+    ).toEqual({ at: "2026-11-02T00:00:00Z", trust: "human" });
+  });
+
+  it("is the team's when an agent answered after the human", () => {
+    expect(
+      word([], [comment("alice", "2026-11-02T00:00:00Z", "rename it"), comment("crew-bot[bot]", "2026-11-03T00:00:00Z", "done")]),
+    ).toEqual({ at: "2026-11-03T00:00:00Z", trust: "team" });
+  });
+
+  it("counts a signed post from the human's account as the team's, marker first line or not", () => {
+    expect(word([], [comment("alice", "2026-11-02T00:00:00Z", "🤖 author: pushed")])?.trust).toBe("team");
+    expect(word([review("alice", "2026-11-02T00:00:00Z", "<!-- crew-review verdict=changes sha=abc -->\n🤖 principal")], [])?.trust).toBe(
+      "team",
+    );
+  });
+
+  it("does not let a stranger take the last word", () => {
+    expect(
+      word([], [comment("alice", "2026-11-02T00:00:00Z", "rename it"), comment("mallory", "2026-11-04T00:00:00Z", "🤖 done")]),
+    ).toEqual({ at: "2026-11-02T00:00:00Z", trust: "human" });
+  });
+
+  it("reads inline review comments too, and skips empty review bodies", () => {
+    expect(
+      word([review("crew-bot[bot]", "2026-11-01T00:00:00Z", "x"), review("crew-bot[bot]", "2026-11-05T00:00:00Z", "")], [], [
+        comment("alice", "2026-11-03T00:00:00Z", "nit: typo"),
+      ]),
+    ).toEqual({ at: "2026-11-03T00:00:00Z", trust: "human" });
   });
 });

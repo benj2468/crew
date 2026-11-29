@@ -16,6 +16,9 @@ function pr(over: Partial<PrSnapshot>): PrSnapshot {
     labels: [],
     reviews: [],
     handbackAt: null,
+    headSha: "abc123",
+    files: [],
+    lastWord: null,
     ...over,
   };
 }

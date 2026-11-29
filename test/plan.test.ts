@@ -1,0 +1,179 @@
+import { describe, expect, it } from "vitest";
+import { feedbackDue, formatPlan, planReview, planWork } from "../src/plan.js";
+import type { PrSnapshot } from "../src/status.js";
+import { baseDoc, cfg } from "./fixtures.js";
+
+const doc = baseDoc();
+doc.agentLogins = ["crew-bot[bot]"];
+const c = cfg(doc);
+const L = c.labels;
+
+function pr(over: Partial<PrSnapshot>): PrSnapshot {
+  return {
+    repo: "acme/app",
+    number: 1,
+    title: "feat: thing",
+    headRefName: "crew/backend/thing",
+    author: "crew-bot[bot]",
+    fromFork: false,
+    labels: ["crew::backend", L.needsReview],
+    reviews: [],
+    handbackAt: null,
+    headSha: "head1",
+    files: ["server/a.rs"],
+    lastWord: null,
+    ...over,
+  };
+}
+
+const marker = (at: string, rest: string) => ({ submittedAt: at, body: `<!-- crew-review ${rest} -->` });
+
+describe("planReview", () => {
+  it("adopts an agent PR with no role label and queues its first review", () => {
+    const steps = planReview(c, [pr({ labels: [] })]);
+    expect(steps).toEqual([
+      { kind: "adopt", pr: { repo: "acme/app", number: 1 }, role: "backend", label: "crew::backend" },
+      expect.objectContaining({ kind: "review", pr: { repo: "acme/app", number: 1 }, author: "backend", round: 1, restarts: 0 }),
+    ]);
+  });
+
+  it("ignores PRs that are not agent PRs: forks, strangers, other branches", () => {
+    const steps = planReview(c, [
+      pr({ number: 1, fromFork: true }),
+      pr({ number: 2, author: "mallory" }),
+      pr({ number: 3, headRefName: "feature/x" }),
+    ]);
+    expect(steps).toEqual([]);
+  });
+
+  it("counts rounds in the current cycle", () => {
+    const steps = planReview(c, [pr({ reviews: [marker("2026-11-01T00:00:00Z", "verdict=changes sha=old")] })]);
+    expect(steps).toEqual([expect.objectContaining({ kind: "review", round: 2, restarts: 0, head: "head1" })]);
+  });
+
+  it("starts a fresh cycle after a hand-back", () => {
+    const reviews = [1, 2, 3].map((d) => marker(`2026-11-0${d}T00:00:00Z`, "verdict=changes sha=old"));
+    const steps = planReview(c, [pr({ reviews, handbackAt: "2026-11-04T00:00:00Z" })]);
+    expect(steps).toEqual([expect.objectContaining({ kind: "review", round: 1 })]);
+  });
+
+  it("escalates instead of reviewing past the round cap", () => {
+    const reviews = [1, 2, 3].map((d) => marker(`2026-11-0${d}T00:00:00Z`, "verdict=changes sha=old"));
+    const steps = planReview(c, [pr({ reviews })]);
+    expect(steps).toEqual([{ kind: "escalate", pr: { repo: "acme/app", number: 1 }, reason: "it has had 3 review rounds" }]);
+  });
+
+  it("hands a changes-requested PR to its author", () => {
+    const steps = planReview(c, [
+      pr({ labels: ["crew::backend", L.changes], reviews: [marker("2026-11-01T00:00:00Z", "verdict=changes sha=head1")] }),
+    ]);
+    expect(steps).toEqual([{ kind: "respond", pr: { repo: "acme/app", number: 1 }, author: "backend" }]);
+  });
+
+  it("leaves an approved PR alone while its head is the reviewed commit", () => {
+    const steps = planReview(c, [
+      pr({ labels: ["crew::backend", L.approved], reviews: [marker("2026-11-01T00:00:00Z", "verdict=approve sha=head1")] }),
+    ]);
+    expect(steps).toEqual([]);
+  });
+
+  it("re-queues an approved or changes PR whose head moved past the reviewed commit", () => {
+    for (const label of [L.approved, L.changes]) {
+      const steps = planReview(c, [
+        pr({ labels: ["crew::backend", label], reviews: [marker("2026-11-01T00:00:00Z", "verdict=approve sha=old")] }),
+      ]);
+      expect(steps[0]).toEqual({ kind: "requeue", pr: { repo: "acme/app", number: 1 }, why: "head-moved", reviewedSha: "old" });
+      expect(steps[1]).toMatchObject({ kind: "review", round: 2 });
+    }
+  });
+
+  it("does not touch a PR waiting on a human, even if its head moved", () => {
+    const steps = planReview(c, [
+      pr({ labels: ["crew::backend", L.approved, L.needsHuman], reviews: [marker("2026-11-01T00:00:00Z", "verdict=approve sha=old")] }),
+    ]);
+    expect(steps).toEqual([]);
+  });
+
+  it("re-queues a labelled PR with no state (a human removed needs-human)", () => {
+    const steps = planReview(c, [pr({ labels: ["crew::backend"] })]);
+    expect(steps[0]).toEqual({ kind: "requeue", pr: { repo: "acme/app", number: 1 }, why: "untracked" });
+    expect(steps[1]).toMatchObject({ kind: "review", round: 1 });
+  });
+
+  it("drives bug fixes first, then by number", () => {
+    const steps = planReview(c, [
+      pr({ number: 5, title: "feat: a" }),
+      pr({ number: 9, title: "fix: b" }),
+      pr({ number: 2, title: "docs: c" }),
+    ]);
+    expect(steps.map((s) => ("pr" in s ? s.pr.number : 0))).toEqual([9, 2, 5]);
+  });
+
+  it("tells the reviewer which files are out of lane and which gates trip", () => {
+    const steps = planReview(c, [pr({ files: ["server/a.rs", "server/auth/key.rs", "README.md"] })]);
+    expect(steps).toEqual([
+      expect.objectContaining({ kind: "review", outOfLane: ["server/auth/key.rs", "README.md"], gates: ["keys"] }),
+    ]);
+  });
+});
+
+describe("planWork", () => {
+  it("runs the role after the review pass when it is under its WIP limit", () => {
+    const steps = planWork(c, [pr({ labels: ["crew::backend", L.approved], reviews: [marker("2026-11-01T00:00:00Z", "verdict=approve sha=head1")] })], "backend");
+    expect(steps).toEqual([{ kind: "work", role: "backend", open: 1, atLimit: false }]);
+  });
+
+  it("stays idle at the WIP limit with nothing of the human's to answer", () => {
+    const steps = planWork(c, [pr({ number: 1 }), pr({ number: 2 })], "backend");
+    expect(steps.at(-1)).toEqual({ kind: "idle", role: "backend", open: 2 });
+  });
+
+  it("still runs at the limit when the human has the last word on one of its PRs", () => {
+    const steps = planWork(
+      c,
+      [pr({ number: 1 }), pr({ number: 2, lastWord: { at: "2026-11-02T00:00:00Z", trust: "human" } })],
+      "backend",
+    );
+    expect(steps.at(-1)).toEqual({ kind: "work", role: "backend", open: 2, atLimit: true });
+  });
+
+  it("counts only that role's PRs", () => {
+    const steps = planWork(c, [pr({ number: 1 }), pr({ number: 2, headRefName: "crew/security/x" })], "backend");
+    expect(steps.at(-1)).toEqual({ kind: "work", role: "backend", open: 1, atLimit: false });
+  });
+
+  it("rejects a role that is not an author", () => {
+    expect(() => planWork(c, [], "principal")).toThrow(/author/);
+  });
+});
+
+describe("feedbackDue", () => {
+  it("lists each role with a PR where the human has the last word, at the newest such word", () => {
+    const due = feedbackDue(c, [
+      pr({ number: 1, lastWord: { at: "2026-11-02T00:00:00Z", trust: "human" } }),
+      pr({ number: 2, lastWord: { at: "2026-11-05T00:00:00Z", trust: "human" } }),
+      pr({ number: 3, headRefName: "crew/security/x", lastWord: { at: "2026-11-06T00:00:00Z", trust: "team" } }),
+      pr({ number: 4, author: "mallory", lastWord: { at: "2026-11-07T00:00:00Z", trust: "human" } }),
+    ]);
+    expect(due).toEqual([{ role: "backend", at: "2026-11-05T00:00:00Z" }]);
+  });
+});
+
+describe("formatPlan", () => {
+  it("says what would happen, one line per step", () => {
+    const out = formatPlan(c, [
+      { kind: "adopt", pr: { repo: "acme/app", number: 1 }, role: "backend", label: "crew::backend" },
+      { kind: "review", pr: { repo: "acme/app", number: 1 }, author: "backend", round: 1, restarts: 0, head: "head1", outOfLane: ["README.md"], gates: [] },
+      { kind: "idle", role: "backend", open: 2 },
+    ]);
+    const lines = out.split("\n");
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toMatch(/^#1 adopt/);
+    expect(lines[1]).toMatch(/^#1 review by principal.*round 1\/3.*README\.md/);
+    expect(lines[2]).toMatch(/backend.*WIP limit/);
+  });
+
+  it("says so when there is nothing to do", () => {
+    expect(formatPlan(c, [])).toBe("nothing to do");
+  });
+});
