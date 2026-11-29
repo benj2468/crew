@@ -183,6 +183,8 @@ describe("runReview", () => {
     expect(gh.labelsOf(1)).toEqual(["crew::backend", "crew::needs-human"]);
     expect(gh.comments[0]!.body).toMatch(/^🤖 \*\*orchestrator\*\*: stopping the agent loop on this PR: the author is blocked \(cargo cannot fetch\)/);
     expect(gh.comments[0]!.body).toContain("Remove `crew::needs-human`");
+    // Escalations are what a human must act on, so they notify the humans by name.
+    expect(gh.comments[0]!.body).toMatch(/\n\ncc @alice$/);
   });
 
   it("escalates when the review posts no marker, after waiting for GitHub to catch up", async () => {
@@ -216,6 +218,8 @@ describe("runReview", () => {
     expect(modes(gh)).toEqual(["review", "respond", "review"]);
     expect(gh.tasks[2]).toMatchObject({ round: 1, restarts: 1 });
     expect(gh.comments.map((x) => x.body)).toEqual([expect.stringMatching(/restarted the review cycle \(restart 1 of 1\)/)]);
+    // A restart needs nobody, so it notifies nobody.
+    expect(gh.comments[0]!.body).not.toContain("@alice");
     expect(gh.labelsOf(1)).toEqual(["crew::approved", "crew::backend"]);
   });
 
@@ -237,6 +241,7 @@ describe("runReview", () => {
     expect(gh.tasks[0]).toMatchObject({ outOfLane: ["server/auth/k.rs"], gates: ["keys"] });
     expect(gh.labelsOf(1)).toEqual(["crew::approved", "crew::backend", "crew::needs-human"]);
     expect(gh.comments[0]!.body).toMatch(/approved this, but it needs a human's review before merging: .*outside the backend lane \(server\/auth\/k\.rs\).*keys/);
+    expect(gh.comments[0]!.body).toMatch(/\n\ncc @alice$/);
   });
 
   it("re-queues an approved PR whose head moved, and reviews it", async () => {
