@@ -77,8 +77,10 @@ export function appManifest(opts: { name: string; url: string; redirectUrl: stri
  * @param login the operator's own login, used for a user-owned App.
  * @throws if a user-owned App has no login to name it after.
  */
-export function defaultAppName(_owner: AppOwner, _login: string): string {
-  throw new Error("not implemented");
+export function defaultAppName(owner: AppOwner, login: string): string {
+  const who = owner.kind === "org" ? owner.login : login;
+  if (!who) throw new Error("no login to name the App after; pass --name");
+  return `crew-${who}`;
 }
 
 /** The URL the manifest form posts to, carrying `state` for the callback to check. */

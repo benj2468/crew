@@ -12,7 +12,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { Octokit } from "@octokit/rest";
-import { appManifest, manifestFormHtml, manifestPostUrl, saveAppCredentials, type AppConversion, type AppOwner } from "./app.js";
+import { appManifest, defaultAppName, manifestFormHtml, manifestPostUrl, saveAppCredentials, type AppConversion, type AppOwner } from "./app.js";
 import { checkProject } from "./check.js";
 import { parseConfig, type Config, type RepoPath } from "./config.js";
 import { fetchSnapshots, operatorOctokit } from "./github.js";
@@ -87,7 +87,9 @@ async function cmdStatus(config: Config): Promise<number> {
 async function cmdAppCreate(opts: { name?: string; org?: string; port: string; dir: string }): Promise<number> {
   const port = Number(opts.port);
   const owner: AppOwner = opts.org ? { kind: "org", login: opts.org } : { kind: "user" };
-  const name = opts.name ?? (opts.org ? `crew-${opts.org}` : "crew");
+  const name =
+    opts.name ??
+    defaultAppName(owner, owner.kind === "org" ? "" : (await operatorOctokit().rest.users.getAuthenticated()).data.login);
   const state = randomBytes(16).toString("hex");
   const base = `http://localhost:${port}`;
   const manifest = appManifest({ name, url: "https://github.com/benj2468/crew", redirectUrl: `${base}/callback` });
