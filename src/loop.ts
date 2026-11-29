@@ -231,6 +231,16 @@ class Pass {
       return true;
     }
 
+    // The reviewer handed it to a human before the last round: a premise
+    // objection, or a call that is not the agents' to make. No more rounds.
+    if (m.next === "human" && round < cap) {
+      await this.escalate(
+        pr,
+        `the ${this.reviewer} handed it to a human on round ${round}. Its latest review says what needs deciding`,
+      );
+      return true;
+    }
+
     // Changes still wanted on the last round: the reviewer either restarts
     // the cycle (once, by default) or hands the PR to a human.
     if (round >= cap) {
