@@ -5,6 +5,7 @@
  */
 import { authors, branchPrefixFor, type Config } from "./config.js";
 import { cycleCounts, parseMarker, type Marker, type ReviewPost } from "./markers.js";
+import { isTrustedLogin } from "./trust.js";
 
 /** Everything `status` needs to know about one open PR. */
 export interface PrSnapshot {
@@ -56,8 +57,9 @@ export function roleOfBranch(config: Config, branch: string): string | null {
  * out and built. An agent PR is on a role's branch *of the project's own
  * repo*, opened by a human or one of `agentLogins`.
  */
-export function agentRoleOf(_config: Config, _pr: PrSnapshot): string | null {
-  throw new Error("not implemented");
+export function agentRoleOf(config: Config, pr: PrSnapshot): string | null {
+  if (pr.fromFork || !isTrustedLogin(config, pr.author)) return null;
+  return roleOfBranch(config, pr.headRefName);
 }
 
 /**

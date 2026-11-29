@@ -43,8 +43,19 @@ export interface CycleCounts {
  * The marker on `body`'s first line, if that whole line is one with a tag in
  * `tags`; otherwise null. Nothing past the first line is ever read.
  */
-export function parseMarker(_body: string, _tags: readonly string[]): Marker | null {
-  throw new Error("not implemented");
+export function parseMarker(body: string, tags: readonly string[]): Marker | null {
+  const first = body.split("\n", 1)[0]!.replace(/\s+$/, "");
+  // Tags are validated as kebab-case by the config schema, so they need no escaping.
+  const re = new RegExp(
+    `^<!--\\s*(?:${tags.join("|")})\\s+verdict=(approve|changes)\\s+sha=([0-9a-f]+)` +
+      `(?:\\s+notes=(\\d+))?(?:\\s+next=(restart|human|ben))?\\s*-->$`,
+  );
+  const match = re.exec(first);
+  if (!match) return null;
+  const [, verdict, sha, notes, next] = match;
+  const m: Marker = { verdict: verdict as Marker["verdict"], sha: sha!, notes: notes ? Number(notes) : 0 };
+  if (next) m.next = next === "restart" ? "restart" : "human";
+  return m;
 }
 
 /**

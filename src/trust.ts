@@ -23,11 +23,19 @@ export type Trust = "human" | "team" | "untrusted";
  * `config.agentSignature` at the start of the body, after an optional first
  * line that is a review marker (`<!-- … -->`).
  */
-export function classifyPost(_config: Config, _login: string | null | undefined, _body: string): Trust {
-  throw new Error("not implemented");
+export function classifyPost(config: Config, login: string | null | undefined, body: string): Trust {
+  if (!login) return "untrusted";
+  if (config.agentLogins.includes(login)) return "team";
+  if (!config.humans.includes(login)) return "untrusted";
+  return isSigned(config, body) ? "team" : "human";
 }
 
 /** Whether `login` may open agent PRs and post review markers: a human or one of `agentLogins`. */
-export function isTrustedLogin(_config: Config, _login: string | null | undefined): boolean {
-  throw new Error("not implemented");
+export function isTrustedLogin(config: Config, login: string | null | undefined): boolean {
+  return !!login && (config.humans.includes(login) || config.agentLogins.includes(login));
+}
+
+/** Whether `body` starts with the agents' signature, skipping a first-line marker. */
+function isSigned(config: Config, body: string): boolean {
+  return body.replace(/^\s*<!--[^\n]*-->/, "").trimStart().startsWith(config.agentSignature);
 }
