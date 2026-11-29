@@ -134,6 +134,16 @@ describe("toSnapshot lastWord", () => {
     );
   });
 
+  it("does not let the orchestrator's own notices take the last word", () => {
+    expect(
+      word([], [
+        comment("alice", "2026-11-02T00:00:00Z", "why is churn OK here?"),
+        comment("crew-bot[bot]", "2026-11-03T00:00:00Z", "🤖 **orchestrator**: the reviewer restarted the review cycle"),
+        comment("alice", "2026-11-04T00:00:00Z", "🤖 **orchestrator**: stopping the agent loop on this PR: x"),
+      ]),
+    ).toEqual({ at: "2026-11-02T00:00:00Z", trust: "human" });
+  });
+
   it("does not let a stranger take the last word", () => {
     expect(
       word([], [comment("alice", "2026-11-02T00:00:00Z", "rename it"), comment("mallory", "2026-11-04T00:00:00Z", "🤖 done")]),
