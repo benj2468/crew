@@ -25,6 +25,7 @@ import {
 import type { LoopPorts } from "./loop.js";
 import type { PrRef } from "./plan.js";
 import { pruneCaches } from "./prune.js";
+import { linkShared } from "./shared.js";
 import { contextBlock, parseResult, systemPromptFrom, taskMessage } from "./prompt.js";
 import { endLine, ghWrapperScript, loopLogLine, runDirFor, sessionEnv, sessionStem, startLine, type SessionIdentity } from "./runtime.js";
 import { durationMs, runSession } from "./session.js";
@@ -99,7 +100,7 @@ export class Run implements LoopPorts {
     const prune = config.env.prune;
     if (prune && freeGb < prune.belowGb) {
       // Under the lock: no session is building while the caches go.
-      const removed = pruneCaches(config, opts.worktrees);
+      const removed = pruneCaches(config, opts.worktrees, join(stateDir, "shared"));
       freeGb = free();
       run.log(`only had < ${prune.belowGb}G free: cleared ${removed.length} build cache(s), now ${freeGb.toFixed(1)}G`);
     }
@@ -175,6 +176,9 @@ export class Run implements LoopPorts {
       git(wt, "reset", "-q", "--hard");
       git(wt, "clean", "-qfd");
       git(wt, "checkout", "-q", "--detach", this.#baseSha);
+    }
+    for (const { path, action } of linkShared(wt, join(this.opts.stateDir, "shared"), this.opts.config.env.sharedDirs)) {
+      if (action !== "ok") this.log(`${role}: ${path} ${action} as the shared ${path}`);
     }
     return wt;
   }

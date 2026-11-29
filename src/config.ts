@@ -183,8 +183,16 @@ export const ConfigSchema = z.object({
        * build to lose, never compiled dependencies.
        */
       prune: z.object({ belowGb: z.number().positive(), dirs: z.array(z.string().min(1)).min(1) }).optional(),
+      /**
+       * Worktree-relative paths every role's worktree shares, each a symlink
+       * to `<state>/shared/<path>` (wayfinder: `target`, so dependencies are
+       * compiled and stored once rather than once per role). Safe because runs
+       * hold one lock. Each must be gitignored as a file name (`target`, not
+       * `target/`), or the `git clean` between sessions deletes the link.
+       */
+      sharedDirs: z.array(z.string().min(1)).default([]),
     })
-    .default({}),
+    .default({ sharedDirs: [] }),
 });
 
 /**

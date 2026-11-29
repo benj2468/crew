@@ -41,15 +41,17 @@ export function expandDirGlob(root: string, pattern: string): string[] {
 
 /**
  * Remove `env.prune.dirs` from each role's worktree (`worktrees` with
- * `{role}` substituted) that exists. Returns what was removed; nothing when
- * the config names no caches.
+ * `{role}` substituted) that exists, and from `sharedRoot` (the dirs the
+ * worktrees share through symlinks, which globbing a worktree does not
+ * follow). Returns what was removed; nothing when the config names no caches.
  */
-export function pruneCaches(config: Config, worktrees: string): string[] {
+export function pruneCaches(config: Config, worktrees: string, sharedRoot?: string): string[] {
   const prune = config.env.prune;
   if (!prune) return [];
   const removed: string[] = [];
-  for (const role of Object.keys(config.roles)) {
-    const wt = worktrees.replaceAll("{role}", role);
+  const roots = Object.keys(config.roles).map((role) => worktrees.replaceAll("{role}", role));
+  if (sharedRoot) roots.push(sharedRoot);
+  for (const wt of roots) {
     try {
       if (!statSync(wt).isDirectory()) continue;
     } catch {
