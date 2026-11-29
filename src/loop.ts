@@ -95,13 +95,23 @@ class Pass {
     this.#labels.set(key(pr), [...have.filter((l) => !remove.includes(l)), ...add]);
   }
 
+  /**
+   * The line that notifies the humans by name. Only the notices a human must
+   * act on carry it, so a human can watch the repo on "participating and
+   * @mentions" and hear from the team only when it needs them.
+   */
+  get cc(): string {
+    return `\n\ncc ${this.config.humans.map((h) => `@${h}`).join(" ")}`;
+  }
+
   async escalate(pr: PrRef, reason: string) {
     this.ports.log(`#${pr.number} escalated: ${reason}`);
     await this.setState(pr, this.config.labels.needsHuman);
     await this.ports.comment(
       pr,
       `${this.config.agentSignature} **orchestrator**: stopping the agent loop on this PR: ${reason}. ` +
-        `Remove \`${this.config.labels.needsHuman}\` to hand it back to the loop.`,
+        `Remove \`${this.config.labels.needsHuman}\` to hand it back to the loop.` +
+        this.cc,
     );
   }
 
@@ -113,7 +123,8 @@ class Pass {
     this.#state.set(key(pr), "needs-human");
     await this.ports.comment(
       pr,
-      `${this.config.agentSignature} **orchestrator**: the ${this.reviewer} approved this, but it needs a human's review before merging: ${reason}.`,
+      `${this.config.agentSignature} **orchestrator**: the ${this.reviewer} approved this, but it needs a human's review before merging: ${reason}.` +
+        this.cc,
     );
   }
 
