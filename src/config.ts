@@ -84,6 +84,11 @@ export const ConfigSchema = z.object({
   repos: z.array(z.string().regex(/^[^/\s]+\/[^/\s]+$/, "repos are owner/name")).min(1),
   /** GitHub logins whose word outranks every agent's. */
   humans: z.array(z.string().min(1)).min(1),
+  /**
+   * Logins the agents post as (the GitHub App's `name[bot]`). With `humans`,
+   * the only authors whose review markers count; anyone else's are ignored.
+   */
+  agentLogins: z.array(z.string().min(1)).default([]),
   backend: z.object({ kind: z.enum(BACKEND_KINDS).default("claude-login") }).default({ kind: "claude-login" }),
   review: z.object({ style: z.enum(REVIEW_STYLES).default("comments") }).default({ style: "comments" }),
   /** Branch prefix that attributes a PR to a role; must contain `{role}`. */
