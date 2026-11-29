@@ -18,6 +18,8 @@ import { WayfinderRunSource } from "./dashboard/runs.js";
 import { serveDashboard, type DashboardOptions } from "./dashboard/server.js";
 import { appManifest, defaultAppName, manifestFormHtml, manifestPostUrl, saveAppCredentials, type AppConversion, type AppOwner } from "./app.js";
 import { checkProject } from "./check.js";
+import { cmdAppToken, cmdPoke, cmdRun, defaultRef, defaultStateDir, runConfig } from "./commands.js";
+import { authorNames } from "./runner.js";
 import { parseConfig, type Config, type RepoPath } from "./config.js";
 import { permissionProblems } from "./appauth.js";
 import { configAccess, fetchSnapshots, operatorOctokit, type GitHubAccess } from "./github.js";
@@ -31,6 +33,13 @@ commands:
   status   list open agent PRs with their loop state
   dry-run review | work <role> | poke
            what that pass would do next; reads GitHub, changes nothing
+  work <role>  the review pass, one authoring session for <role>, the review pass again
+  review       the review pass: drive every waiting agent PR through review
+  sweep        the reviewer's sweep over whatever the loop missed
+  poke [--unit-prefix crew-<project>-]
+           start <prefix><role>.service for each role a human is waiting on
+  app token --slug <s> --repo <owner/name>
+           print an App installation token (cached); what sessions' gh calls
   app create [--name <n>] [--org <o>] [--port 3999] [--dir <d>]
            create crew's GitHub App (manifest flow); saves its key under --dir
   app check
@@ -41,7 +50,10 @@ commands:
 options:
   --root <dir>             the control repo's checkout (default: .)
   --config <file>          the config (default: <root>/.crew/crew.yaml, else <root>/crew.yaml)
-  --checkout <alias=dir>   (check) a local checkout of another project repo; repeatable`;
+  --checkout <alias=dir>   (check) a local checkout of another project repo; repeatable
+  --ref <ref>              (work, review, sweep, poke) where config and prompts are read (default: origin/HEAD)
+  --state <dir>            (work, review, sweep, poke) runs, lock and gh config (default: ~/.local/state/crew/<project>)
+  --worktrees <path>       (work, review, sweep) per-role worktree, {role} substituted (default: <state>/worktrees/{role})`;
 
 function loadConfig(root: string, configPath: string | undefined): Config {
   const path =
@@ -252,6 +264,11 @@ async function main(argv: string[]): Promise<number> {
       port: { type: "string" },
       dir: { type: "string", default: join(homedir(), ".config", "crew", "apps") },
       ref: { type: "string" },
+      state: { type: "string" },
+      worktrees: { type: "string" },
+      slug: { type: "string" },
+      repo: { type: "string" },
+      "unit-prefix": { type: "string" },
       runs: { type: "string", default: join(homedir(), ".local", "state", "wayfinder-agents", "runs") },
       "runs-layout": { type: "string", default: "wayfinder" },
       help: { type: "boolean", short: "h" },
@@ -263,6 +280,31 @@ async function main(argv: string[]): Promise<number> {
     return cmd || values.help ? 0 : 2;
   }
   if (cmd === "app" && positionals[1] === "create") return cmdAppCreate({ ...values, port: values.port ?? "3999" });
+  if (cmd === "app" && positionals[1] === "token") {
+    if (!values.slug || !values.repo) fail("usage: crew app token --slug <s> --repo <owner/name>");
+    return cmdAppToken(values.slug, values.repo);
+  }
+  if (cmd === "work" || cmd === "review" || cmd === "sweep" || cmd === "poke") {
+    const root = resolve(values.root);
+    const ref = values.ref ?? defaultRef(root);
+    const { config, source } = runConfig(root, ref, values.config);
+    const stateDir = resolve(values.state ?? defaultStateDir(config.project));
+    const o = {
+      root,
+      ref,
+      config,
+      configSource: source,
+      stateDir,
+      worktrees: values.worktrees ?? join(stateDir, "worktrees", "{role}"),
+    };
+    if (cmd === "poke") return cmdPoke(o, values["unit-prefix"] ?? `crew-${config.project}-`);
+    if (cmd === "work") {
+      const role = positionals[1];
+      if (config.roles[role ?? ""]?.kind !== "author") fail(`usage: crew work <${authorNames(config).join("|")}>`);
+      return cmdRun(o, "work", role);
+    }
+    return cmdRun(o, cmd);
+  }
   const root = resolve(values.root);
   if (cmd === "serve") {
     return cmdServe({

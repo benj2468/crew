@@ -14,7 +14,8 @@ import { installationsFor, loadAppCredentials, resolveAppDir, type AppCredential
 import type { Config } from "./config.js";
 import type { ReviewPost } from "./markers.js";
 import { agentRoleOf, type PrSnapshot } from "./status.js";
-import { classifyPost } from "./trust.js";
+import { classifyPost, isTrustedLogin } from "./trust.js";
+import type { Board } from "./prompt.js";
 
 /** Per-PR reads beyond reviews, comments and events, which only the loop needs. */
 export interface SnapshotExtras {
@@ -232,23 +233,113 @@ export async function fetchSnapshots(access: GitHubAccess, config: Config): Prom
     // page means a flood of strangers' PRs cannot hide an agent PR, and
     // filtering here means each one costs no further calls.
     const agentPulls = pulls.filter((p) => agentRoleOf(config, toSnapshot(config, repo, p, [], [], [])) !== null);
-    const snaps = await Promise.all(
-      agentPulls.map(async (p) => {
-        const q = { owner, repo: name, per_page: 100 };
-        const [reviews, comments, events, reviewComments, files] = await Promise.all([
-          octokit.paginate(octokit.rest.pulls.listReviews, { ...q, pull_number: p.number }),
-          octokit.paginate(octokit.rest.issues.listComments, { ...q, issue_number: p.number }),
-          octokit.paginate(octokit.rest.issues.listEventsForTimeline, { ...q, issue_number: p.number }),
-          octokit.paginate(octokit.rest.pulls.listReviewComments, { ...q, pull_number: p.number }),
-          octokit.paginate(octokit.rest.pulls.listFiles, { ...q, pull_number: p.number }),
-        ]);
-        return toSnapshot(config, repo, p, reviews, comments, events as RawEvent[], {
-          reviewComments,
-          files: files.map((f) => f.filename),
-        });
-      }),
-    );
-    out.push(...snaps);
+    out.push(...(await Promise.all(agentPulls.map((p) => snapshotOf(octokit, config, repo, p)))));
   }
   return out;
+}
+
+/** Every per-PR read a snapshot needs, for one pull already listed or fetched. */
+async function snapshotOf(octokit: Octokit, config: Config, repo: string, p: RawPull): Promise<PrSnapshot> {
+  const [owner, name] = repo.split("/") as [string, string];
+  const q = { owner, repo: name, per_page: 100 };
+  const [reviews, comments, events, reviewComments, files] = await Promise.all([
+    octokit.paginate(octokit.rest.pulls.listReviews, { ...q, pull_number: p.number }),
+    octokit.paginate(octokit.rest.issues.listComments, { ...q, issue_number: p.number }),
+    octokit.paginate(octokit.rest.issues.listEventsForTimeline, { ...q, issue_number: p.number }),
+    octokit.paginate(octokit.rest.pulls.listReviewComments, { ...q, pull_number: p.number }),
+    octokit.paginate(octokit.rest.pulls.listFiles, { ...q, pull_number: p.number }),
+  ]);
+  return toSnapshot(config, repo, p, reviews, comments, events as RawEvent[], {
+    reviewComments,
+    files: files.map((f) => f.filename),
+  });
+}
+
+/** A fresh snapshot of one PR, open or not. */
+export async function fetchSnapshot(access: GitHubAccess, config: Config, pr: { repo: string; number: number }): Promise<PrSnapshot> {
+  const octokit = access.forRepo(pr.repo);
+  const [owner, name] = pr.repo.split("/") as [string, string];
+  const { data } = await octokit.rest.pulls.get({ owner, repo: name, pull_number: pr.number });
+  return snapshotOf(octokit, config, pr.repo, data);
+}
+
+/**
+ * Everything open across the project's repos, for a session's context block:
+ * every PR and issue (titles included; the prompt builder withholds
+ * strangers'), and each role's log issue. A log issue is an open issue with
+ * the log label, opened by a trusted login, titled `Agent log: <role title>`.
+ */
+export async function fetchBoard(access: GitHubAccess, config: Config): Promise<Board> {
+  const board: Board = { prs: [], issues: [], logIssues: {} };
+  const titles = new Map(Object.entries(config.roles).map(([n, r]) => [`Agent log: ${r.title ?? n}`, n]));
+  for (const repo of config.repos) {
+    const octokit = access.forRepo(repo);
+    const [owner, name] = repo.split("/") as [string, string];
+    const q = { owner, repo: name, state: "open" as const, per_page: 100 };
+    const [pulls, issues] = await Promise.all([
+      octokit.paginate(octokit.rest.pulls.list, q),
+      octokit.paginate(octokit.rest.issues.listForRepo, q),
+    ]);
+    for (const p of pulls) {
+      board.prs.push({
+        repo,
+        number: p.number,
+        title: p.title,
+        headRefName: p.head.ref,
+        labels: p.labels.flatMap((l) => (l.name ? [l.name] : [])),
+        author: p.user?.login ?? null,
+        fromFork: p.head.repo?.full_name !== repo,
+      });
+    }
+    for (const i of issues) {
+      if (i.pull_request) continue;
+      const labels = i.labels.flatMap((l) => (typeof l === "string" ? [l] : l.name ? [l.name] : []));
+      const author = i.user?.login ?? null;
+      board.issues.push({ repo, number: i.number, title: i.title, labels, author });
+      const role = titles.get(i.title);
+      if (role && labels.includes(config.labels.log) && isTrustedLogin(config, author) && board.logIssues[role] === undefined) {
+        board.logIssues[role] = i.number;
+      }
+    }
+  }
+  return board;
+}
+
+/** Add and remove labels on a PR. Removing a label that is already gone is not an error. */
+export async function editPrLabels(access: GitHubAccess, pr: { repo: string; number: number }, add: string[], remove: string[]): Promise<void> {
+  const octokit = access.forRepo(pr.repo);
+  const [owner, name] = pr.repo.split("/") as [string, string];
+  const q = { owner, repo: name, issue_number: pr.number };
+  if (add.length) await octokit.rest.issues.addLabels({ ...q, labels: add });
+  for (const label of remove) {
+    try {
+      await octokit.rest.issues.removeLabel({ ...q, name: label });
+    } catch (e) {
+      if ((e as { status?: number }).status !== 404) throw e;
+    }
+  }
+}
+
+/** Post a comment on a PR or issue. */
+export async function postComment(access: GitHubAccess, pr: { repo: string; number: number }, body: string): Promise<void> {
+  const octokit = access.forRepo(pr.repo);
+  const [owner, name] = pr.repo.split("/") as [string, string];
+  await octokit.rest.issues.createComment({ owner, repo: name, issue_number: pr.number, body });
+}
+
+/** A fresh installation token for `repo`, and when it expires. */
+export async function mintInstallationToken(creds: AppCredentials, repo: string): Promise<{ token: string; expiresAt: string }> {
+  const [owner, name] = repo.split("/") as [string, string];
+  const asApp = new Octokit({ authStrategy: createAppAuth, auth: { appId: creds.id, privateKey: creds.privateKey } });
+  const { data: inst } = await asApp.rest.apps.getRepoInstallation({ owner, repo: name });
+  const auth = createAppAuth({ appId: creds.id, privateKey: creds.privateKey });
+  const { token, expiresAt } = await auth({ type: "installation", installationId: inst.id });
+  return { token, expiresAt };
+}
+
+/** The commit identity of an App's bot account: `<slug>[bot]` and its noreply address. */
+export async function botIdentity(access: GitHubAccess, repo: string, slug: string): Promise<{ name: string; email: string }> {
+  const login = `${slug}[bot]`;
+  const { data } = await access.forRepo(repo).rest.users.getByUsername({ username: login });
+  return { name: login, email: `${data.id}+${login}@users.noreply.github.com` };
 }

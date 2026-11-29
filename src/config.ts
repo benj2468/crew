@@ -163,6 +163,12 @@ export const ConfigSchema = z.object({
       /** Command prefix every session runs under; `{worktree}` is substituted. */
       enter: z.string().optional(),
       memoryMax: z.string().optional(),
+      /**
+       * A Claude Code settings file, relative to the control repo's root and
+       * read at the default branch, layered over the project's own settings
+       * for every session (wayfinder: its agents' permission deny list).
+       */
+      settings: z.string().optional(),
       buildJobs: z.number().int().positive().optional(),
       /**
        * Free space (GB) below which a run refuses to start. The dashboard warns

@@ -1,0 +1,240 @@
+/**
+ * The impure half of a run: the {@link LoopPorts} that `loop.ts` drives,
+ * backed by GitHub, git worktrees and Agent SDK sessions on this host.
+ *
+ * A run reads its prompts (and settings) from the control repo at `ref`,
+ * never from a working tree, so an agent cannot change its own rules until a
+ * human merges the change. Everything it does is logged under
+ * `<state>/runs/<date>/<HHMMSS>-<cmd>/` in the layout the dashboard reads.
+ */
+import { execFileSync } from "node:child_process";
+import { appendFileSync, createWriteStream, existsSync, mkdirSync, statfsSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { authors, promptFiles, type Config } from "./config.js";
+import {
+  botIdentity,
+  configAccess,
+  editPrLabels,
+  fetchBoard,
+  fetchSnapshot,
+  fetchSnapshots,
+  postComment,
+  type GitHubAccess,
+} from "./github.js";
+import type { LoopPorts } from "./loop.js";
+import type { PrRef } from "./plan.js";
+import { contextBlock, parseResult, systemPromptFrom, taskMessage } from "./prompt.js";
+import { endLine, ghWrapperScript, loopLogLine, runDirFor, sessionEnv, sessionStem, startLine, type SessionIdentity } from "./runtime.js";
+import { durationMs, runSession } from "./session.js";
+import type { RunResult, Task } from "./task.js";
+
+/** Where and how a run happens. */
+export interface RunOptions {
+  config: Config;
+  /** The control repo's checkout. Only its git objects are read, and worktrees are added from it. */
+  root: string;
+  /** The ref prompts are read at and worktrees start from, e.g. `origin/main`. */
+  ref: string;
+  /** crew's state for this project: runs, lock, gh config. */
+  stateDir: string;
+  /** Worktree path per role, with `{role}` substituted. */
+  worktrees: string;
+  /** The command, for the run dir and log tag. */
+  cmd: string;
+  role?: string;
+  /** argv that prints a fresh App token (for the sessions' gh wrapper). Required when the config names an App. */
+  tokenCommand?: string[];
+}
+
+const git = (dir: string, ...args: string[]) =>
+  execFileSync("git", ["-C", dir, ...args], { encoding: "utf8", maxBuffer: 256 << 20, stdio: ["ignore", "pipe", "pipe"] });
+
+/** A file's contents in `root` at `ref`. */
+export function showAt(root: string, ref: string, path: string): string {
+  try {
+    return git(root, "show", `${ref}:${path}`);
+  } catch {
+    throw new Error(`${path} does not exist at ${ref}`);
+  }
+}
+
+/** A run in progress: the loop's ports, plus where it logs. */
+export class Run implements LoopPorts {
+  readonly runDir: string;
+  readonly #tag: string;
+  #baseSha = "";
+  #access!: GitHubAccess;
+  #identity: SessionIdentity = {};
+  #scope = false;
+  #settingsPath: string | undefined;
+
+  private constructor(readonly opts: RunOptions) {
+    const now = new Date();
+    this.runDir = join(opts.stateDir, "runs", runDirFor(now, opts.cmd, opts.role));
+    this.#tag = `${opts.cmd}${opts.role ? ` ${opts.role}` : ""}`;
+  }
+
+  /**
+   * Fetch, check the host and GitHub are fit to run on, and set up the
+   * sessions' identity.
+   *
+   * @throws when disk is short, GitHub is unreachable, or a role has no log issue.
+   */
+  static async start(opts: RunOptions): Promise<Run> {
+    const run = new Run(opts);
+    const { config, root, ref, stateDir } = opts;
+    mkdirSync(run.runDir, { recursive: true });
+    git(root, "fetch", "-q", "origin");
+    run.#baseSha = git(root, "rev-parse", `${ref}^{commit}`).trim();
+
+    const wtParent = dirname(opts.worktrees.replaceAll("{role}", "x"));
+    mkdirSync(wtParent, { recursive: true });
+    const { bavail, bsize } = statfsSync(wtParent);
+    const freeGb = (bavail * bsize) / 2 ** 30;
+    const minFree = config.env.minFreeGb ?? 6;
+    if (freeGb < minFree) throw new Error(`only ${freeGb.toFixed(1)}G free under ${wtParent} (< ${minFree}G); free space first`);
+
+    try {
+      execFileSync("systemd-run", ["--user", "--scope", "--quiet", "true"], { stdio: "ignore" });
+      run.#scope = true;
+    } catch {
+      run.log("warn: no systemd user manager (enable linger); running without a memory cap");
+    }
+
+    run.#access = await configAccess(config);
+    if (config.github.app) {
+      if (!opts.tokenCommand) throw new Error("the config names an App, but no token command was given");
+      const binDir = join(run.runDir, "bin");
+      const ghConfigDir = join(stateDir, "gh-config");
+      mkdirSync(binDir, { recursive: true });
+      mkdirSync(ghConfigDir, { recursive: true });
+      const gh = execFileSync("bash", ["-c", "command -v gh"], { encoding: "utf8" }).trim();
+      writeFileSync(join(binDir, "gh"), ghWrapperScript({ tokenCommand: opts.tokenCommand, gh, ghConfigDir }), { mode: 0o755 });
+      run.#identity = { binDir, ghConfigDir, git: await botIdentity(run.#access, config.repos[0]!, config.github.app) };
+    }
+    if (config.env.buildJobs !== undefined) run.#identity.buildJobs = config.env.buildJobs;
+
+    if (config.env.settings) {
+      run.#settingsPath = join(run.runDir, "settings.json");
+      writeFileSync(run.#settingsPath, showAt(root, ref, config.env.settings));
+    }
+
+    const board = await fetchBoard(run.#access, config);
+    const missing = Object.keys(config.roles).filter((r) => board.logIssues[r] === undefined);
+    if (missing.length) {
+      throw new Error(`no open log issue for ${missing.map((r) => config.roles[r]!.title ?? r).join(", ")} (an issue labelled ${config.labels.log}, titled "Agent log: <title>")`);
+    }
+    run.log(`agents from ${ref} (${run.#baseSha}), as ${run.#access.login}, logs in ${run.runDir}`);
+    return run;
+  }
+
+  log(line: string): void {
+    const text = loopLogLine(new Date(), this.#tag, line);
+    appendFileSync(join(this.runDir, "loop.log"), text + "\n");
+    process.stderr.write(text + "\n");
+  }
+
+  snapshots() {
+    return fetchSnapshots(this.#access, this.opts.config);
+  }
+
+  snapshot(pr: PrRef) {
+    return fetchSnapshot(this.#access, this.opts.config, pr);
+  }
+
+  editLabels(pr: PrRef, add: string[], remove: string[]) {
+    return editPrLabels(this.#access, pr, add, remove);
+  }
+
+  comment(pr: PrRef, body: string) {
+    return postComment(this.#access, pr, body);
+  }
+
+  sleep(ms: number) {
+    return new Promise<void>((r) => setTimeout(r, ms));
+  }
+
+  /** Reset a role's worktree to the base, keeping untracked-ignored caches (target/, .venv). */
+  #worktree(role: string): string {
+    const wt = this.opts.worktrees.replaceAll("{role}", role);
+    if (!existsSync(wt)) {
+      git(this.opts.root, "worktree", "add", "-q", "--detach", wt, this.#baseSha);
+    } else {
+      git(wt, "reset", "-q", "--hard");
+      git(wt, "clean", "-qfd");
+      git(wt, "checkout", "-q", "--detach", this.#baseSha);
+    }
+    return wt;
+  }
+
+  async session(task: Task): Promise<RunResult | null> {
+    const { config, root, ref } = this.opts;
+    const role =
+      task.mode === "review" || task.mode === "sweep"
+        ? Object.entries(config.roles).find(([, r]) => r.kind === "reviewer")![0]
+        : task.mode === "work"
+          ? task.role
+          : task.author;
+    const r = config.roles[role]!;
+    const title = r.title ?? role;
+    const wt = this.#worktree(role);
+
+    const board = await fetchBoard(this.#access, config);
+    const today = new Date().toISOString().slice(0, 10);
+    const message = taskMessage(config, task, contextBlock(config, { role, board, baseRef: ref, baseSha: this.#baseSha, today }));
+    const system = systemPromptFrom(promptFiles(config, role).map((f) => showAt(root, ref, f.path)));
+
+    const stem = join(this.runDir, sessionStem(new Date(), title));
+    writeFileSync(`${stem}.task`, message + "\n");
+    this.log(startLine(title, r.model, message.split("\n", 1)[0]!));
+
+    const home = homedir();
+    const outcome = await runSession({
+      cwd: wt,
+      systemPrompt: system,
+      prompt: message,
+      model: r.model,
+      ...(r.budgetUsd !== undefined && { budgetUsd: r.budgetUsd }),
+      timeoutMs: durationMs(config.limits.runTimeout),
+      env: sessionEnv(process.env, this.#identity),
+      wrap: {
+        scope: this.#scope,
+        worktree: wt,
+        ...(config.env.memoryMax && { memoryMax: config.env.memoryMax }),
+        ...(config.env.enter && { enter: config.env.enter }),
+        ...(this.#identity.binDir && { binDir: this.#identity.binDir }),
+      },
+      ...(this.#settingsPath && { settingsPath: this.#settingsPath }),
+      policy: {
+        config,
+        role,
+        repo: config.repos[0]!,
+        worktree: wt,
+        tmpDirs: [...new Set([tmpdir(), "/tmp"])],
+        secretPaths: [
+          join(home, ".config", "crew"),
+          join(home, ".config", "gh"),
+          join(home, ".ssh"),
+          join(home, ".cache", "crew"),
+          join(this.opts.stateDir, "gh-config"),
+        ],
+        home,
+      },
+      transcript: createWriteStream(`${stem}.jsonl`),
+      stderr: createWriteStream(`${stem}.stderr`),
+    });
+
+    if (outcome.mcpServers.length) this.log(`WARN: ${title} session loaded MCP servers despite strictMcpConfig: ${outcome.mcpServers.join(", ")}`);
+    if (outcome.error) this.log(`${title} session failed: ${outcome.error}`);
+    if (outcome.denials) this.log(`${title}: the tool policy refused ${outcome.denials} call(s)`);
+    const resultLine = (outcome.finalText ?? "").split("\n").filter((l) => l.startsWith("RESULT:")).at(-1) ?? null;
+    this.log(endLine(title, outcome.exit, outcome.costUsd, resultLine));
+    return parseResult(outcome.finalText ?? "");
+  }
+}
+
+/** The author roles, for usage messages. */
+export function authorNames(config: Config): string[] {
+  return authors(config).map(([n]) => n);
+}
