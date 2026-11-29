@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { contextBlock, parseResult, systemPromptFrom, taskMessage, type Board } from "../src/prompt.js";
+import { CREW_PREAMBLE, contextBlock, parseResult, sessionSystemPrompt, systemPromptFrom, taskMessage, type Board } from "../src/prompt.js";
 import { baseDoc, cfg } from "./fixtures.js";
 
 const doc = baseDoc();
@@ -123,6 +123,20 @@ describe("taskMessage", () => {
 describe("systemPromptFrom", () => {
   it("joins the prompt files in order, one blank line between", () => {
     expect(systemPromptFrom(["rules\n", "author", "role\n"])).toBe("rules\n\nauthor\n\nrole\n");
+  });
+});
+
+describe("sessionSystemPrompt", () => {
+  it("puts crew's own preamble ahead of the project's prompt files", () => {
+    const sys = sessionSystemPrompt(["rules\n", "role\n"]);
+    expect(sys.startsWith(CREW_PREAMBLE)).toBe(true);
+    expect(sys.endsWith("rules\n\nrole\n")).toBe(true);
+  });
+
+  it("tells the session nobody will answer, and what a refused tool call means", () => {
+    expect(CREW_PREAMBLE).toMatch(/no one/i);
+    expect(CREW_PREAMBLE).toMatch(/refus/i);
+    expect(CREW_PREAMBLE).toContain("RESULT: blocked");
   });
 });
 
