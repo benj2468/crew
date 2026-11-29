@@ -211,6 +211,16 @@ describe("runReview", () => {
     expect(gh.comments[0]!.body).toContain("it has had 3 review rounds");
   });
 
+  it("hands the PR to a human on any round when the reviewer says next=human", async () => {
+    // A premise objection ("this should not be done") goes to a human at
+    // once, rather than through rounds of polishing first.
+    const gh = new FakeGitHub([{}]).script(changes(1, " next=human"));
+    await runReview(c, gh);
+    expect(modes(gh)).toEqual(["review"]);
+    expect(gh.labelsOf(1)).toEqual(["crew::backend", "crew::needs-human"]);
+    expect(gh.comments[0]!.body).toMatch(/handed it to a human on round 1/);
+  });
+
   it("hands the PR to a human when the last round still wants changes", async () => {
     const two = [1, 2].map((d) => ({ submittedAt: `2026-11-0${d}T00:00:00Z`, body: "<!-- crew-review verdict=changes sha=000 -->" }));
     const gh = new FakeGitHub([{ reviews: two }]).script(changes());
