@@ -7,10 +7,16 @@
  * from what a session says it did: the only part of a session's own result the
  * loop believes is `blocked`, which can only stop the loop, never advance it.
  * Each pass over a PR adds a review, so the round cap bounds every cycle.
+ *
+ * Peer reviews (`peers.ts`) run inside a PR's step, before the reviewer's
+ * review or right after a verdict that asks for them. They are input to the
+ * reviewer and never change a PR's state themselves: a step counts as moving
+ * the PR only through the review around them.
  */
 import { roleLabelFor, type Config } from "./config.js";
 import { Lanes } from "./lanes.js";
 import { cycleCounts, parseMarker } from "./markers.js";
+import { hasPeerReview, peerRequests } from "./peers.js";
 import { fixFirst, lastMarker, planReview, type PrRef } from "./plan.js";
 import { agentRoleOf, loopState, type LoopState, type PrSnapshot } from "./status.js";
 import type { RunResult, Task } from "./task.js";
@@ -54,6 +60,8 @@ const refOf = (s: PrSnapshot): PrRef => ({ repo: s.repo, number: s.number });
 class Pass {
   readonly #labels = new Map<string, string[]>();
   readonly #state = new Map<string, LoopState>();
+  /** Peer requests this pass has answered (`pr role at`), in case GitHub has not caught up with the answer. */
+  readonly #peersDone = new Set<string>();
   readonly lanes: Lanes;
 
   constructor(
@@ -145,14 +153,58 @@ class Pass {
     return snap.reviews.filter((r) => parseMarker(r.body, this.config.markerTags)).length;
   }
 
-  /** Re-read `pr` until it carries more markers than `before`, or give up (null). */
-  async awaitMarker(pr: PrRef, before: number): Promise<PrSnapshot | null> {
+  /** Re-read `pr` until `seen` holds of it, or give up (null). */
+  async awaitPost(pr: PrRef, seen: (snap: PrSnapshot) => boolean): Promise<PrSnapshot | null> {
     for (let i = 0; i < MARKER_READS; i++) {
       const snap = await this.ports.snapshot(pr);
-      if (this.markerCount(snap) > before) return snap;
+      if (seen(snap)) return snap;
       if (i < MARKER_READS - 1) await this.ports.sleep(MARKER_WAIT_MS);
     }
     return null;
+  }
+
+  /** Re-read `pr` until it carries more markers than `before`, or give up (null). */
+  awaitMarker(pr: PrRef, before: number): Promise<PrSnapshot | null> {
+    return this.awaitPost(pr, (snap) => this.markerCount(snap) > before);
+  }
+
+  /**
+   * Run a peer-review session for each peer review `pr` is owed, in config
+   * order, and return the PR as last read with how many sessions ran.
+   *
+   * A peer whose session posts no review (or ends blocked) gets one posted on
+   * its behalf, `verdict=none`, so the request is answered and no later pass
+   * retries it. A peer never escalates the PR: only the reviewer decides.
+   */
+  async runPeers(pr: PrRef, author: string, snap: PrSnapshot): Promise<{ snap: PrSnapshot; ran: number }> {
+    const { outstanding, ignored } = peerRequests(this.config, snap.reviews, author);
+    for (const i of ignored) this.ports.log(`#${pr.number}: ignoring a peer-review request for ${i.role}: ${i.why}`);
+    let latest = snap;
+    let ran = 0;
+    for (const req of outstanding) {
+      const done = `${key(pr)} ${req.role} ${req.at}`;
+      if (this.#peersDone.has(done)) continue;
+      this.#peersDone.add(done);
+      const head = latest.headSha;
+      const result = await this.ports.session({ mode: "peer-review", pr, role: req.role, author, head });
+      ran++;
+      if (result?.kind === "blocked") {
+        this.ports.log(`#${pr.number}: the ${this.title(req.role)}'s peer review is blocked (${result.reason}); taken as no review`);
+      }
+      const after = await this.awaitPost(pr, (s) => hasPeerReview(s.reviews, req.role, req.at));
+      if (after) {
+        latest = after;
+        continue;
+      }
+      this.ports.log(`#${pr.number}: the ${this.title(req.role)} posted no peer review; closing the request`);
+      await this.ports.comment(
+        pr,
+        `<!-- crew-peer-review role=${req.role} sha=${head} verdict=none -->\n` +
+          `${this.config.agentSignature} **orchestrator**: the ${this.title(req.role)}'s session posted no peer review, ` +
+          `so this request is closed without one.`,
+      );
+    }
+    return { snap: latest, ran };
   }
 
   /**
@@ -185,13 +237,15 @@ class Pass {
     }
     if (state !== "needs-review") return false;
 
-    const snap = await this.ports.snapshot(pr);
-    const { rounds, restarts } = cycleCounts(snap.reviews, snap.handbackAt, this.config.markerTags);
+    const read = await this.ports.snapshot(pr);
+    const { rounds, restarts } = cycleCounts(read.reviews, read.handbackAt, this.config.markerTags);
     const round = rounds + 1;
     if (round > cap) {
       await this.escalate(pr, `it has had ${cap} review rounds`);
       return false;
     }
+    // The reviewer always reviews with the peers' input in hand.
+    const snap = (await this.runPeers(pr, role, read)).snap;
     const files = snap.files.map((path) => ({ repo: snap.repo, path }));
     const before = this.markerCount(snap);
     await this.ports.session({
@@ -210,6 +264,18 @@ class Pass {
       return true;
     }
     const m = lastMarker(this.config, after)!;
+
+    if (m.peers.length > 0) {
+      const { ran } = await this.runPeers(pr, role, after);
+      if (ran > 0 && m.verdict === "approve") {
+        // Not approved yet: the reviewer asked for the peers' input, so it
+        // reviews again with it, as a normal round (on the last round, that
+        // means the round cap hands the PR to a human).
+        this.ports.log(`#${pr.number}: the ${this.reviewer} asked for peer reviews before approving; it reviews again with them`);
+        await this.setState(pr, L.needsReview);
+        return true;
+      }
+    }
 
     if (m.verdict === "approve") {
       let latest = after;

@@ -115,6 +115,27 @@ describe("taskMessage", () => {
     expect(msg.endsWith("\n\nCONTEXT")).toBe(true);
   });
 
+  it("peer-review: the author, the head, the exact marker to post, and that it decides nothing", () => {
+    const msg = taskMessage(
+      c,
+      { mode: "peer-review", pr: { repo: "acme/app", number: 12 }, role: "security", author: "backend", head: "beef01" },
+      ctxText,
+    );
+    const lines = msg.split("\n");
+    expect(lines.slice(0, 2)).toEqual([
+      "Mode: peer-review 12",
+      "Author: backend-engineer. Head commit to review: beef01. Check it out with `gh pr checkout 12`.",
+    ]);
+    expect(msg).toMatch(/your own lane/);
+    expect(msg).toContain("principal-engineer");
+    expect(lines).toContain("<!-- crew-peer-review role=security sha=beef01 verdict=approve -->");
+    expect(msg).toContain("verdict=concerns");
+    expect(msg).toMatch(/file:line/);
+    expect(msg).toMatch(/do not request changes, push, or edit/i);
+    expect(msg).toContain("RESULT: reviewed #12");
+    expect(msg.endsWith("\n\nCONTEXT")).toBe(true);
+  });
+
   it("sweep", () => {
     expect(taskMessage(c, { mode: "sweep" }, ctxText)).toBe("Mode: sweep\n\nCONTEXT");
   });

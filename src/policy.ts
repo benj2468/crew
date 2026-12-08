@@ -29,6 +29,11 @@ export interface PolicyContext {
   secretPaths: string[];
   /** The home dir, so `~/x` and `$HOME/x` in a command resolve to `<home>/x`. */
   home: string;
+  /**
+   * A read-only session (a peer review): an author role that may edit and
+   * push nothing, as for a reviewer. Scratch dirs stay writable.
+   */
+  readOnly?: boolean;
 }
 
 /** Whether `abs` is `dir` itself or a real descendant (`/tmpfoo` is not under `/tmp`). */
@@ -61,6 +66,7 @@ function checkEdit(ctx: PolicyContext, input: Record<string, unknown>, key: stri
   }
   const rel = relative(ctx.worktree, abs).split(sep).join("/");
   if (rel === ".git" || rel.startsWith(".git/")) return `Editing ${rel} is not allowed: the worktree's git metadata is off limits.`;
+  if (ctx.readOnly) return `Editing ${rel} is not allowed: a peer review does not edit files, it reviews them.`;
   const role = ctx.config.roles[ctx.role];
   if (!role || role.kind !== "author") return `Editing ${rel} is not allowed: a reviewer does not edit files, it reviews them.`;
   if (!new Lanes(ctx.config).inLane(ctx.role, { repo: ctx.repo, path: rel })) {
@@ -115,6 +121,7 @@ const segments = (cmd: string): string[] => cmd.split(/[;&|\n]/);
 function checkPush(ctx: PolicyContext, segment: string): string | null {
   const m = /(?:^|\s)git\s+(?:-\S+\s+)*push(?=\s|$)(.*)$/.exec(segment);
   if (!m) return null;
+  if (ctx.readOnly) return "A peer review does not push: it reviews the branch, it does not change it.";
   if (ctx.config.roles[ctx.role]?.kind !== "author") return "A reviewer does not push: it reviews the branch, it does not change it.";
   const prefix = branchPrefixFor(ctx.config, ctx.role);
   const args = m[1]!.split(/\s+/).filter(Boolean).map((a) => a.replace(/^['"]|['"]$/g, ""));

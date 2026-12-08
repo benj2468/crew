@@ -11,6 +11,7 @@
 import { authors, roleLabelFor, type Config } from "./config.js";
 import { Lanes } from "./lanes.js";
 import { cycleCounts, parseMarker } from "./markers.js";
+import { peerRequests } from "./peers.js";
 import { agentRoleOf, loopState, type LoopState, type PrSnapshot } from "./status.js";
 
 /** A PR, by repo and number. */
@@ -27,6 +28,8 @@ export type PlanStep =
   | { kind: "requeue"; pr: PrRef; why: "untracked" | "head-moved"; reviewedSha?: string }
   /** Stop the loop on a PR and hand it to a human. */
   | { kind: "escalate"; pr: PrRef; reason: string }
+  /** Run another author role on a PR, read-only, for a peer review the PR is owed. Comes before the reviewer's review. */
+  | { kind: "peer-review"; pr: PrRef; role: string; author: string; head: string }
   /** Run the reviewer on a PR. */
   | {
       kind: "review";
@@ -97,7 +100,8 @@ export function lastMarker(config: Config, snap: PrSnapshot) {
  *    changes PR whose head is not the last reviewed sha → needs-review.
  * 3. **Advance** each PR one session, bug fixes (`fix…` titles) first:
  *    needs-review → a review, or escalation past the round cap; changes → the
- *    author responds. Approved and needs-human PRs wait.
+ *    author responds. Approved and needs-human PRs wait. A review is preceded
+ *    by a peer review for each role the PR is owed one by (see `peers.ts`).
  */
 export function planReview(config: Config, snaps: readonly PrSnapshot[]): PlanStep[] {
   const prs = trackedPrs(config, snaps);
@@ -134,6 +138,9 @@ export function planReview(config: Config, snaps: readonly PrSnapshot[]): PlanSt
         steps.push({ kind: "escalate", pr: p.ref, reason: `it has had ${roundsPerCycle} review rounds` });
         p.state = "needs-human";
         continue;
+      }
+      for (const r of peerRequests(config, p.snap.reviews, p.role).outstanding) {
+        steps.push({ kind: "peer-review", pr: p.ref, role: r.role, author: p.role, head: p.snap.headSha });
       }
       const files = p.snap.files.map((path) => ({ repo: p.snap.repo, path }));
       steps.push({
@@ -206,6 +213,8 @@ export function formatPlan(config: Config, steps: readonly PlanStep[]): string {
             : `${ref(s.pr)} requeue: head moved past reviewed ${s.reviewedSha!.slice(0, 7)}, → needs-review`;
         case "escalate":
           return `${ref(s.pr)} escalate to a human: ${s.reason}`;
+        case "peer-review":
+          return `${ref(s.pr)} peer review by ${title(s.role)}: ${title(s.author)}'s PR, head ${s.head.slice(0, 7)}`;
         case "review": {
           let line =
             `${ref(s.pr)} review by ${title(reviewer[0])}: ${title(s.author)}'s PR, round ${s.round}/${roundsPerCycle}, ` +

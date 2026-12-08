@@ -9,6 +9,7 @@ describe("parseMarker", () => {
       verdict: "approve",
       sha: "abc123",
       notes: 2,
+      peers: [],
       next: "restart",
     });
   });
@@ -18,7 +19,31 @@ describe("parseMarker", () => {
       verdict: "changes",
       sha: "f00",
       notes: 0,
+      peers: [],
     });
+  });
+
+  it("reads the peers a verdict asks for, between notes and next", () => {
+    expect(parseMarker("<!-- crew-review verdict=approve sha=abc notes=1 peers=hil,security next=human -->", TAGS)).toEqual({
+      verdict: "approve",
+      sha: "abc",
+      notes: 1,
+      peers: ["hil", "security"],
+      next: "human",
+    });
+    expect(parseMarker("<!-- crew-review verdict=changes sha=abc peers=hil -->", TAGS)?.peers).toEqual(["hil"]);
+  });
+
+  it("rejects a malformed peers list, or one out of place", () => {
+    for (const line of [
+      "<!-- crew-review verdict=approve sha=abc peers= -->",
+      "<!-- crew-review verdict=approve sha=abc peers=hil, -->",
+      "<!-- crew-review verdict=approve sha=abc peers=Hil -->",
+      "<!-- crew-review verdict=approve sha=abc next=human peers=hil -->",
+      "<!-- crew-review verdict=approve sha=abc peers=hil notes=1 -->",
+    ]) {
+      expect(parseMarker(line, TAGS)).toBeNull();
+    }
   });
 
   it("reads wayfinder's next=ben as next=human", () => {

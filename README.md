@@ -26,6 +26,13 @@ With `github: {app: <slug>}` in `crew.yaml`, crew talks to GitHub as that App,
 reading its key from `$CREW_APP_DIR` or `~/.config/crew/apps/<slug>/`.
 Without it, crew uses your own `gh` login.
 
+The reviewer's verdict is the only one, but it can ask other author roles
+for a read-only **peer review** first (`peers=<role>` on its verdict marker),
+and so can an author or a human, with a PR comment whose first line is
+`<!-- crew-review-request role=<role> -->`. A peer answers with
+`<!-- crew-peer-review role=<role> sha=<head> verdict=approve|concerns|none -->`.
+See design 01, "Communication".
+
 [`examples/wayfinder/crew.yaml`](examples/wayfinder/crew.yaml) describes
 wayfinder's live team. `status` against it matches `run-loop.sh status`,
 and `dry-run` matches `DRY_RUN=1 run-loop.sh` for `review`, every `work <role>`

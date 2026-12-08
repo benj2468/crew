@@ -88,11 +88,25 @@ roles:
         - "bins/wayfinder-{nrf52840,stm32f411,wl55jc,esp32}*/**"
         - "libs/wayfinder-nrf/**"
         - "libs/wayfinder-embedded-driver/**"
-        - "libs/wayfinder-hil/**"
         - "libs/wayfinder-fwupdate/**"
         - "libs/{rylr998,rylr998-sim,ieee802154,at86rf233,nrf-ieee802154,blue,lora-link,wayfinder-link-utils}/**"
         - "bins/rylr998-cli/**"
         - scripts/stack-budget.py
+        - "docs/design/[0-9][0-9]-*.md"
+        - Cargo.lock
+  hil:
+    kind: author
+    title: hil-engineer
+    prompt: scripts/agents/hil-engineer.md
+    model: opus
+    budgetUsd: 15
+    lane:
+      # The rig's own CI workflow is a human's: agents cannot edit .github/.
+      include:
+        - "libs/wayfinder-hil/**"
+        - "nix/machines/hil-rig/**"
+        - example.hil.toml
+        - scripts/hil-rig-secrets.sh
         - "docs/design/[0-9][0-9]-*.md"
         - Cargo.lock
   principal:
@@ -118,5 +132,6 @@ schedule:
   security: "20 * * * *"
   routing: "40 * * * *"
   firmware: "50 * * * *"
+  hil: "30 * * * *"
   poke: "*/3 * * * *"
   sweep: "30 23 * * *"

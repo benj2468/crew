@@ -117,7 +117,7 @@ describe("computeStatus", () => {
       state: "changes",
       rounds: 1,
       restarts: 0,
-      lastMarker: { verdict: "changes", sha: "b", notes: 1 },
+      lastMarker: { verdict: "changes", sha: "b", notes: 1, peers: [] },
     });
   });
 });
