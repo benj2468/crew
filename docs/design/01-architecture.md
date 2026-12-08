@@ -39,7 +39,7 @@ a second, real project would need.
 | **Lane** | What an author role owns: a set of `(repo, glob)` includes and excludes. Lanes do not overlap; `crew check` rejects a config where they do. |
 | **Gate** | A path set or condition that sends an approved PR to a human whoever wrote it: keys, credentials, the wire format, files outside the author's lane. |
 | **Human** | A GitHub login whose word outranks every agent's. Only humans merge. |
-| **Run** | One agent session: one role, one mode (`work`, `respond`, `notes`, `review`, `sweep`), one bounded task. |
+| **Run** | One agent session: one role, one mode (`work`, `respond`, `notes`, `review`, `peer-review`, `sweep`), one bounded task. |
 | **Cycle** | The review rounds on one PR between two human hand-backs. Capped. |
 
 ### Config
@@ -98,7 +98,14 @@ review and a human merge. (wayfinder: `AGENT_REF`, `git archive` of
 machine-readable marker line at the top of each review:
 
 ```
-<!-- crew-review verdict=approve|changes sha=<head> notes=N next=restart|human -->
+<!-- crew-review verdict=approve|changes sha=<head> notes=N peers=a,b next=restart|human -->
+```
+
+Peer reviews (see "Communication") add two more, read the same way:
+
+```
+<!-- crew-review-request role=<role>[,<role>...] -->
+<!-- crew-peer-review role=<role> sha=<head> verdict=approve|concerns|none -->
 ```
 
 Nothing is kept on disk except caches and logs, so a run that crashes or is
@@ -132,6 +139,21 @@ human can read:
 
   The orchestrator reads the verdict from the marker in both styles, so the
   rest of the loop does not change with the setting.
+- **Peer reviews** bring another lane's expertise to a PR without adding a
+  second verdict. An author or a human asks with a comment whose first line
+  is `<!-- crew-review-request role=hil -->`; the reviewer asks with
+  `peers=hil` on its verdict. A request is owed while the named role (an
+  author other than the PR's own; anything else is ignored and logged) has
+  posted no `crew-peer-review` marker since. The loop runs the owed peers,
+  as their own role but read-only (no edits, no push), before the reviewer's
+  review, so the reviewer always has their input. After a verdict that names
+  peers it runs them at once: `changes` carries on as usual, and an
+  `approve` is held back and the PR re-queued, so the reviewer decides again
+  with the peers' input. That re-review is a normal round, so on the last
+  round it means the round cap hands the PR to a human. A peer that posts
+  nothing, or ends blocked, gets `verdict=none` posted on its behalf, never
+  an escalation, so no request is retried forever. A peer review never
+  changes a PR's state.
 - **One log issue per role** carries a Done/Next/Blocked comment per run.
   Every author reads the others' latest entries before choosing work, which is
   how two lanes avoid colliding.
