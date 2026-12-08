@@ -5,7 +5,11 @@
  */
 import type { PrRef } from "./plan.js";
 
-/** One session's assignment. `author`/`role` name the author role that runs it; reviews and sweeps run as the reviewer. */
+/**
+ * One session's assignment. `author`/`role` name the author role that runs it
+ * (a peer review runs as `role`, on `author`'s PR); reviews and sweeps run as
+ * the reviewer.
+ */
 export type Task =
   /** An author's own run: pick work, or answer a human on its PRs. `open` is its open-PR count. */
   | { mode: "work"; role: string; open: number }
@@ -24,6 +28,8 @@ export type Task =
       outOfLane: string[];
       gates: string[];
     }
+  /** Another author role reviews a PR's head commit, read-only, as input to the reviewer. */
+  | { mode: "peer-review"; pr: PrRef; role: string; author: string; head: string }
   /** The reviewer's periodic sweep over whatever the loop missed. */
   | { mode: "sweep" };
 

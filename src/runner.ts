@@ -194,7 +194,7 @@ export class Run implements LoopPorts {
     const role =
       task.mode === "review" || task.mode === "sweep"
         ? Object.entries(config.roles).find(([, r]) => r.kind === "reviewer")![0]
-        : task.mode === "work"
+        : task.mode === "work" || task.mode === "peer-review"
           ? task.role
           : task.author;
     const r = config.roles[role]!;
@@ -242,6 +242,7 @@ export class Run implements LoopPorts {
           join(this.opts.stateDir, "gh-config"),
         ],
         home,
+        readOnly: task.mode === "peer-review",
       },
       transcript: createWriteStream(`${stem}.jsonl`),
       stderr: createWriteStream(`${stem}.stderr`),

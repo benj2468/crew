@@ -174,6 +174,21 @@ function firstPart(config: Config, task: Task): string {
       }
       return text;
     }
+    case "peer-review": {
+      const n = task.pr.number;
+      const reviewer = Object.entries(config.roles).find(([, r]) => r.kind === "reviewer")![0];
+      return [
+        `Mode: peer-review ${modeRef(config, task.pr)}`,
+        `Author: ${title(config, task.author)}. Head commit to review: ${task.head}. Check it out with \`${checkout(config, task.pr)}\`.`,
+        `You are a peer here, not the reviewer: review this PR from your own lane's expertise. What does this change mean ` +
+          `for the code and the invariants you own? Your review is input to the ${title(config, reviewer)}, who decides.`,
+        `Post exactly one PR comment, whose first line is exactly:`,
+        `<!-- crew-peer-review role=${task.role} sha=${task.head} verdict=approve -->`,
+        `with verdict=approve if nothing in your area concerns you, or verdict=concerns otherwise, then each concern, ` +
+          `specific, with file:line. Do not request changes, push, or edit files.`,
+        `End with \`RESULT: reviewed #${n}\`.`,
+      ].join("\n");
+    }
     case "sweep":
       return "Mode: sweep";
   }
