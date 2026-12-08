@@ -1,6 +1,8 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { stringify } from "yaml";
 import { authors, branchPrefixFor, parseConfig, parsePathspec, promptFiles, roleLabelFor } from "../src/config.js";
+import { Lanes } from "../src/lanes.js";
 import { baseDoc, cfg } from "./fixtures.js";
 
 function errorsOf(doc: Record<string, any>): string[] {
@@ -138,5 +140,25 @@ describe("roleLabelFor", () => {
     doc.labels = { role: "agent::{role}" };
     expect(roleLabelFor(cfg(doc), "security")).toBe("agent::security");
     expect(roleLabelFor(cfg(), "backend")).toBe("crew::backend");
+  });
+});
+
+describe("examples/wayfinder/crew.yaml", () => {
+  const r = parseConfig(readFileSync(new URL("../examples/wayfinder/crew.yaml", import.meta.url), "utf8"));
+  const c = r.ok ? r.config : null;
+  const lanes = c && new Lanes(c);
+  const at = (path: string) => ({ repo: "benj2468/wayfinder", path });
+
+  it("parses", () => {
+    expect(r.ok ? [] : r.errors).toEqual([]);
+  });
+
+  it("gives the HIL rig and its tests to the hil-engineer, not to firmware", () => {
+    expect(c!.roles.hil).toMatchObject({ kind: "author", title: "hil-engineer", prompt: "scripts/agents/hil-engineer.md", model: "opus", budgetUsd: 15 });
+    for (const path of ["libs/wayfinder-hil/src/lib.rs", "nix/machines/hil-rig/default.nix", "example.hil.toml", "scripts/hil-rig-secrets.sh"]) {
+      expect(lanes!.ownersOf(at(path))).toEqual(["hil"]);
+    }
+    expect(lanes!.inLane("hil", at(".github/workflows/hil.yml"))).toBe(false);
+    expect(c!.schedule.hil).toBe("30 * * * *");
   });
 });
