@@ -3,10 +3,11 @@
  * comment or review, which is where the loop keeps its per-PR state.
  *
  * ```
- * <!-- crew-review verdict=approve|changes sha=<hex> [notes=N] [next=restart|human] -->
+ * <!-- crew-review verdict=approve|changes sha=<hex> [notes=N] [peers=a,b] [next=restart|human] -->
  * ```
  *
- * `next=ben` (wayfinder's spelling) is read as `next=human`.
+ * `next=ben` (wayfinder's spelling) is read as `next=human`. `peers` names
+ * author roles the reviewer wants a peer review from (see `peers.ts`).
  *
  * A marker is a post's **first line, matched whole**, so a post carries at
  * most one. Anywhere else it could be smuggled in: a reviewer quoting the PR
@@ -20,6 +21,8 @@ export interface Marker {
   sha: string;
   /** Non-blocking notes worth another round; 0 when absent. */
   notes: number;
+  /** Author roles asked for a peer review (`peers=`); empty when absent. */
+  peers: string[];
   /** What the reviewer chose after the round cap: start over, or hand to a human. */
   next?: "restart" | "human";
 }
@@ -39,21 +42,33 @@ export interface CycleCounts {
   restarts: number;
 }
 
+/** A post's first line, without trailing whitespace (or a CR). The only line a marker is read from. */
+export function firstLine(body: string): string {
+  return body.split("\n", 1)[0]!.replace(/\s+$/, "");
+}
+
+/** A comma-separated list of role names, as markers write them (the config's role-name rule). */
+export const ROLE_LIST = "[a-z][a-z0-9-]*(?:,[a-z][a-z0-9-]*)*";
+
 /**
  * The marker on `body`'s first line, if that whole line is one with a tag in
  * `tags`; otherwise null. Nothing past the first line is ever read.
  */
 export function parseMarker(body: string, tags: readonly string[]): Marker | null {
-  const first = body.split("\n", 1)[0]!.replace(/\s+$/, "");
   // Tags are validated as kebab-case by the config schema, so they need no escaping.
   const re = new RegExp(
     `^<!--\\s*(?:${tags.join("|")})\\s+verdict=(approve|changes)\\s+sha=([0-9a-f]+)` +
-      `(?:\\s+notes=(\\d+))?(?:\\s+next=(restart|human|ben))?\\s*-->$`,
+      `(?:\\s+notes=(\\d+))?(?:\\s+peers=(${ROLE_LIST}))?(?:\\s+next=(restart|human|ben))?\\s*-->$`,
   );
-  const match = re.exec(first);
+  const match = re.exec(firstLine(body));
   if (!match) return null;
-  const [, verdict, sha, notes, next] = match;
-  const m: Marker = { verdict: verdict as Marker["verdict"], sha: sha!, notes: notes ? Number(notes) : 0 };
+  const [, verdict, sha, notes, peers, next] = match;
+  const m: Marker = {
+    verdict: verdict as Marker["verdict"],
+    sha: sha!,
+    notes: notes ? Number(notes) : 0,
+    peers: peers ? peers.split(",") : [],
+  };
   if (next) m.next = next === "restart" ? "restart" : "human";
   return m;
 }
