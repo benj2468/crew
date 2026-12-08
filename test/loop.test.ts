@@ -304,6 +304,94 @@ describe("runReview", () => {
   });
 });
 
+describe("runReview: peer reviews", () => {
+  const request = (roles: string) => ({ submittedAt: "2026-11-01T00:00:00Z", body: `<!-- crew-review-request role=${roles} -->\nplease look` });
+  const peerReviews = (n = 1, verdict = "approve") => (t: Task, gh: FakeGitHub) => {
+    const role = t.mode === "peer-review" ? t.role : "?";
+    const pr = gh.prs.get(n)!;
+    pr.reviews = [...pr.reviews, { submittedAt: gh.now(), body: `<!-- crew-peer-review role=${role} sha=${pr.headSha} verdict=${verdict} -->\n1. x` }];
+    return { kind: "reviewed", pr: n } as RunResult;
+  };
+
+  it("runs an outstanding peer review before the reviewer's, as the peer, on the head", async () => {
+    const gh = new FakeGitHub([{ reviews: [request("security")] }]).script(peerReviews(), approve());
+    await runReview(c, gh);
+    expect(gh.tasks[0]).toEqual({ mode: "peer-review", pr: { repo: "acme/app", number: 1 }, role: "security", author: "backend", head: "aaa001" });
+    expect(modes(gh)).toEqual(["peer-review", "review"]);
+    expect(gh.tasks[1]).toMatchObject({ round: 1 });
+    expect(gh.labelsOf(1)).toEqual(["crew::approved", "crew::backend"]);
+    expect(gh.comments).toEqual([]);
+  });
+
+  it("closes the request itself when the peer posts no review, and carries on to the review", async () => {
+    const gh = new FakeGitHub([{ reviews: [request("security")] }]).script(() => ({ kind: "reviewed", pr: 1 }), approve());
+    await runReview(c, gh);
+    expect(gh.sleeps).toBeGreaterThan(0);
+    expect(modes(gh)).toEqual(["peer-review", "review"]);
+    const lines = gh.comments[0]!.body.split("\n");
+    expect(lines[0]).toBe("<!-- crew-peer-review role=security sha=aaa001 verdict=none -->");
+    expect(lines[1]).toMatch(/posted no (peer )?review/);
+    // Nothing for a human to do: no mention.
+    expect(gh.comments[0]!.body).not.toContain("@alice");
+    expect(gh.labelsOf(1)).toEqual(["crew::approved", "crew::backend"]);
+  });
+
+  it("never escalates a blocked peer: it is logged and treated as no review", async () => {
+    const gh = new FakeGitHub([{ reviews: [request("security")] }]).script(() => ({ kind: "blocked", reason: "no hardware" }), approve());
+    await runReview(c, gh);
+    expect(gh.logs.join("\n")).toMatch(/no hardware/);
+    expect(gh.comments.map((x) => x.body.split("\n")[0])).toEqual(["<!-- crew-peer-review role=security sha=aaa001 verdict=none -->"]);
+    expect(gh.labelsOf(1)).toEqual(["crew::approved", "crew::backend"]);
+  });
+
+  it("ignores a request for the PR's own author or an unknown role, saying so", async () => {
+    const gh = new FakeGitHub([{ reviews: [request("backend,ghost")] }]).script(approve());
+    await runReview(c, gh);
+    expect(modes(gh)).toEqual(["review"]);
+    expect(gh.logs.join("\n")).toMatch(/backend/);
+    expect(gh.logs.join("\n")).toMatch(/ghost/);
+  });
+
+  it("on an approval naming peers, runs them and has the reviewer review again instead of approving", async () => {
+    const gh = new FakeGitHub([{}]).script(approve(1, " notes=1 peers=security"), peerReviews(), approve());
+    await runReview(c, gh);
+    // No notes run: the approval is withheld until the reviewer has the peers' input.
+    expect(modes(gh)).toEqual(["review", "peer-review", "review"]);
+    expect(gh.tasks[2]).toMatchObject({ round: 2, head: "aaa001" });
+    expect(gh.labelsOf(1)).toEqual(["crew::approved", "crew::backend"]);
+  });
+
+  it("on changes naming peers, runs them, then the author responds as usual", async () => {
+    const gh = new FakeGitHub([{}]).script(changes(1, " peers=security"), peerReviews(1, "concerns"), pushes(1, "bbb002"), approve());
+    await runReview(c, gh);
+    expect(modes(gh)).toEqual(["review", "peer-review", "respond", "review"]);
+    expect(gh.labelsOf(1)).toEqual(["crew::approved", "crew::backend"]);
+  });
+
+  it("does not run a peer twice in one pass when its closing comment is not read back yet", async () => {
+    const gh = new FakeGitHub([{}]).script(approve(1, " peers=security"), noop, approve());
+    await runReview(c, gh);
+    expect(modes(gh)).toEqual(["review", "peer-review", "review"]);
+    expect(gh.labelsOf(1)).toEqual(["crew::approved", "crew::backend"]);
+  });
+
+  it("escalates when an approval naming peers comes on the last round", async () => {
+    const two = [1, 2].map((d) => ({ submittedAt: `2026-11-0${d}T00:00:00Z`, body: "<!-- crew-review verdict=changes sha=000 -->" }));
+    const gh = new FakeGitHub([{ reviews: two }]).script(approve(1, " peers=security"), peerReviews());
+    await runReview(c, gh);
+    expect(modes(gh)).toEqual(["review", "peer-review"]);
+    expect(gh.labelsOf(1)).toEqual(["crew::backend", "crew::needs-human"]);
+    expect(gh.comments.at(-1)!.body).toContain("it has had 3 review rounds");
+  });
+
+  it("keeps an approval that names only peers who cannot review", async () => {
+    const gh = new FakeGitHub([{}]).script(approve(1, " peers=backend"));
+    await runReview(c, gh);
+    expect(modes(gh)).toEqual(["review"]);
+    expect(gh.labelsOf(1)).toEqual(["crew::approved", "crew::backend"]);
+  });
+});
+
 describe("runWork", () => {
   it("runs the author, then reviews what it opened", async () => {
     const gh = new FakeGitHub([]).script(
