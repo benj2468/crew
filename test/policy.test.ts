@@ -163,6 +163,31 @@ describe("checkToolCall: git push", () => {
   });
 });
 
+describe("checkToolCall: a read-only (peer review) session", () => {
+  const peer = { role: "backend", readOnly: true };
+
+  it("denies every edit in the worktree, even inside the role's own lane", () => {
+    expect(checkToolCall(ctx(peer), "Edit", { file_path: `${WT}/server/main.rs` })).toMatch(/peer review does not edit files/);
+    expect(checkToolCall(ctx(peer), "Write", { file_path: "server/new.rs" })).toMatch(/peer review/);
+    expect(checkToolCall(ctx(peer), "NotebookEdit", { notebook_path: `${WT}/server/x.ipynb` })).toMatch(/peer review/);
+  });
+
+  it("still allows scratch files, for the review's body", () => {
+    expect(checkToolCall(ctx(peer), "Write", { file_path: "/tmp/peer-review.md" })).toBeNull();
+  });
+
+  it("denies any push, even to the role's own branches", () => {
+    expect(bash("git push origin crew/backend/x", peer)).toMatch(/peer review/);
+    expect(bash("git push", peer)).toMatch(/peer review/);
+  });
+
+  it("still allows reading, building and commenting", () => {
+    expect(checkToolCall(ctx(peer), "Read", { file_path: `${WT}/server/auth/key.rs` })).toBeNull();
+    expect(bash("gh pr comment 12 --body-file /tmp/peer-review.md", peer)).toBeNull();
+    expect(bash("cargo test -p server", peer)).toBeNull();
+  });
+});
+
 describe("answerPrompt", () => {
   it("allows a call crew's policy allows, unchanged", () => {
     expect(answerPrompt(ctx(), "Bash", { command: "git status -sb" })).toEqual({ behavior: "allow", updatedInput: { command: "git status -sb" } });

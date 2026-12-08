@@ -117,6 +117,43 @@ describe("planReview", () => {
   });
 });
 
+describe("planReview: peer reviews", () => {
+  const request = (at: string, roles: string) => ({ submittedAt: at, body: `<!-- crew-review-request role=${roles} -->` });
+
+  it("runs each outstanding peer review before the reviewer's, in config order", () => {
+    const steps = planReview(c, [pr({ reviews: [request("2026-11-01T00:00:00Z", "security")] })]);
+    expect(steps).toEqual([
+      { kind: "peer-review", pr: { repo: "acme/app", number: 1 }, role: "security", author: "backend", head: "beef01" },
+      expect.objectContaining({ kind: "review", round: 1 }),
+    ]);
+  });
+
+  it("takes requests from the reviewer's peers= too", () => {
+    const steps = planReview(c, [pr({ reviews: [marker("2026-11-01T00:00:00Z", "verdict=approve sha=cafe00 peers=security")] })]);
+    expect(steps.map((s) => s.kind)).toEqual(["peer-review", "review"]);
+  });
+
+  it("plans no peer review that has been given, or that the role cannot give", () => {
+    const reviews = [
+      request("2026-11-01T00:00:00Z", "security,backend,principal,ghost"),
+      { submittedAt: "2026-11-02T00:00:00Z", body: "<!-- crew-peer-review role=security sha=beef01 verdict=approve -->" },
+    ];
+    expect(planReview(c, [pr({ reviews })]).map((s) => s.kind)).toEqual(["review"]);
+  });
+
+  it("escalates past the round cap rather than running peers", () => {
+    const reviews = [request("2026-11-01T00:00:00Z", "security"), ...[2, 3, 4].map((d) => marker(`2026-11-0${d}T00:00:00Z`, "verdict=changes sha=cafe00"))];
+    expect(planReview(c, [pr({ reviews })]).map((s) => s.kind)).toEqual(["escalate"]);
+  });
+
+  it("runs no peers for a PR that is not waiting on review", () => {
+    const steps = planReview(c, [
+      pr({ labels: ["crew::backend", L.changes], reviews: [request("2026-11-01T00:00:00Z", "security"), marker("2026-11-02T00:00:00Z", "verdict=changes sha=beef01")] }),
+    ]);
+    expect(steps.map((s) => s.kind)).toEqual(["respond"]);
+  });
+});
+
 describe("planWork", () => {
   it("runs the role after the review pass when it is under its WIP limit", () => {
     const steps = planWork(c, [pr({ labels: ["crew::backend", L.approved], reviews: [marker("2026-11-01T00:00:00Z", "verdict=approve sha=beef01")] })], "backend");
@@ -171,6 +208,16 @@ describe("formatPlan", () => {
     expect(lines[0]).toMatch(/^#1 adopt/);
     expect(lines[1]).toMatch(/^#1 review by principal.*round 1\/3.*README\.md/);
     expect(lines[2]).toMatch(/backend.*WIP limit/);
+  });
+
+  it("names the peer, the author and the head of a peer review", () => {
+    const d = baseDoc();
+    d.roles.security.title = "security-engineer";
+    d.roles.backend.title = "backend-engineer";
+    const out = formatPlan(cfg(d), [
+      { kind: "peer-review", pr: { repo: "acme/app", number: 12 }, role: "security", author: "backend", head: "abc1234def" },
+    ]);
+    expect(out).toBe("#12 peer review by security-engineer: backend-engineer's PR, head abc1234");
   });
 
   it("says so when there is nothing to do", () => {
