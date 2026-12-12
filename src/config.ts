@@ -3,7 +3,7 @@
  *
  * Parsing checks everything decidable from the file alone (shapes, defaults,
  * cross-references between sections). Whatever needs the repo's files (do the
- * prompts exist, do lanes overlap on a real path) is `check.ts`'s job.
+ * prompts exist, does a gate match any file) is `check.ts`'s job.
  */
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
@@ -23,7 +23,7 @@ export const SCHEDULED_COMMANDS = ["review", "sweep", "poke"] as const;
 /** The parsed, defaulted configuration. */
 export type Config = z.infer<typeof ConfigSchema>;
 
-/** An author role: writes code inside its lane. */
+/** An author role: writes code inside its lane, which the reviewer judges. */
 export type AuthorRole = Extract<Config["roles"][string], { kind: "author" }>;
 
 /** A reviewer role: reviews every agent PR, writes no code. */
@@ -50,13 +50,6 @@ export type ParseResult = { ok: true; config: Config } | { ok: false; errors: st
 
 const roleName = z.string().regex(/^[a-z][a-z0-9-]*$/, "role names are lowercase kebab-case");
 
-const lane = z.object({
-  /** Pathspecs the role owns. */
-  include: z.array(z.string()).min(1),
-  /** Pathspecs carved back out of `include`. */
-  exclude: z.array(z.string()).default([]),
-});
-
 const author = z.object({
   kind: z.literal("author"),
   /** Prompt file, relative to the control repo's root. */
@@ -66,7 +59,12 @@ const author = z.object({
   budgetUsd: z.number().positive().optional(),
   /** Human-readable name used in comments and logs, e.g. `security-engineer`. */
   title: z.string().optional(),
-  lane,
+  /**
+   * What the role owns, in prose: the code, the invariants, and where its
+   * edges are. The reviewer reads every lane, judges whether a PR leaves its
+   * author's, and asks the roles whose lanes it touches for a peer review.
+   */
+  lane: z.string({ error: "a lane is a description of what the role owns, in prose" }).trim().min(1, "a lane cannot be empty"),
 });
 
 const reviewer = z.object({
@@ -124,12 +122,6 @@ export const ConfigSchema = z.object({
     }),
   /** HTML-comment tags a review marker may use (`<!-- <tag> verdict=… -->`). */
   markerTags: z.array(z.string().regex(/^[a-z][a-z0-9-]*$/)).min(1).default(["crew-review"]),
-  /**
-   * Pathspecs that more than one lane may include (lockfiles, a shared design
-   * directory). Listing a path here puts it in no lane; it only allows lanes
-   * that name it to overlap there.
-   */
-  shared: z.array(z.string()).default([]),
   /**
    * Prompt files every session reads before its role's own prompt, relative
    * to the control repo's root: `preamble` for every role, `authorPreamble`
@@ -199,8 +191,8 @@ export const ConfigSchema = z.object({
  * Parse and validate `crew.yaml` text.
  *
  * Beyond the schema, rejects: no reviewer role; a `schedule` key that is
- * neither an author role nor a scheduled command; and any pathspec (lane,
- * `shared`, gate) naming a repo alias that `repos` does not declare.
+ * neither an author role nor a scheduled command; and any gate pathspec
+ * naming a repo alias that `repos` does not declare.
  */
 export function parseConfig(text: string): ParseResult {
   let doc: unknown;
@@ -246,12 +238,6 @@ function crossReferenceErrors(config: Config): string[] {
 /** Every pathspec in the config, with where it appears (for messages). */
 export function pathspecsOf(config: Config): [where: string, spec: string][] {
   const out: [string, string][] = [];
-  for (const [name, role] of Object.entries(config.roles)) {
-    if (role.kind !== "author") continue;
-    role.lane.include.forEach((s, i) => out.push([`roles.${name}.lane.include.${i}`, s]));
-    role.lane.exclude.forEach((s, i) => out.push([`roles.${name}.lane.exclude.${i}`, s]));
-  }
-  config.shared.forEach((s, i) => out.push([`shared.${i}`, s]));
   config.gates.forEach((g, gi) => g.paths.forEach((s, i) => out.push([`gates.${gi}.paths.${i}`, s])));
   return out;
 }

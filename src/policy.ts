@@ -11,16 +11,17 @@
  */
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { branchPrefixFor, type Config } from "./config.js";
-import { Lanes } from "./lanes.js";
 
 /** Everything a policy decision depends on, fixed for one session. */
 export interface PolicyContext {
-  /** The project config, for lanes and the branch prefix. */
+  /** The project config, for roles and the branch prefix. */
   config: Config;
-  /** A key of `config.roles`; an author may edit its lane, a reviewer nothing. */
+  /**
+   * A key of `config.roles`; an author may edit its worktree, a reviewer
+   * nothing. Whether an author kept to its lane is the reviewer's call, after
+   * the run, not this check's.
+   */
   role: string;
-  /** `owner/name` of the repo the worktree is a checkout of, for lane lookups. */
-  repo: string;
   /** Absolute path of the session's worktree. Relative tool paths resolve here. */
   worktree: string;
   /** Absolute dirs outside the worktree where writes are allowed (scratch space). */
@@ -69,9 +70,6 @@ function checkEdit(ctx: PolicyContext, input: Record<string, unknown>, key: stri
   if (ctx.readOnly) return `Editing ${rel} is not allowed: a peer review does not edit files, it reviews them.`;
   const role = ctx.config.roles[ctx.role];
   if (!role || role.kind !== "author") return `Editing ${rel} is not allowed: a reviewer does not edit files, it reviews them.`;
-  if (!new Lanes(ctx.config).inLane(ctx.role, { repo: ctx.repo, path: rel })) {
-    return `Editing ${rel} is not allowed: it is outside the ${ctx.role} lane.`;
-  }
   return null;
 }
 

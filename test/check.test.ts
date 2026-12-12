@@ -20,31 +20,17 @@ describe("checkProject", () => {
     expect(probs).toEqual([{ level: "error", message: expect.stringMatching(/security.*agents\/security\.md/) }]);
   });
 
-  it("errors on a lane overlap, naming the path and both roles", () => {
+  it("warns on a gate pathspec that matches no file", () => {
     const doc = baseDoc();
-    doc.roles.security.lane.include.push("server/a.rs");
-    const probs = checkProject(cfg(doc), view());
-    expect(probs).toHaveLength(1);
-    expect(probs[0]).toMatchObject({ level: "error" });
-    expect(probs[0]!.message).toMatch(/server\/a\.rs/);
-    expect(probs[0]!.message).toMatch(/backend.*security/);
-  });
-
-  it("warns on a pathspec that matches no file", () => {
-    const doc = baseDoc();
-    doc.roles.backend.lane.include.push("sever/**");
     doc.gates[0].paths.push("server/tls/**");
     const msgs = checkProject(cfg(doc), view()).map((x) => `${x.level}: ${x.message}`);
-    expect(msgs).toEqual([
-      expect.stringMatching(/^warning: .*backend.*sever\/\*\*/),
-      expect.stringMatching(/^warning: .*keys.*server\/tls\/\*\*/),
-    ]);
+    expect(msgs).toEqual([expect.stringMatching(/^warning: .*keys.*server\/tls\/\*\*/)]);
   });
 
   it("does not warn about pathspecs in a repo with no checkout", () => {
     const doc = baseDoc();
     doc.repos.push("acme/infra");
-    doc.roles.backend.lane.include.push("infra:deploy/**");
+    doc.gates.push({ name: "deploy", paths: ["infra:deploy/**"] });
     expect(checkProject(cfg(doc), view(FILES, { unchecked: ["acme/infra"] }))).toEqual([]);
   });
 });

@@ -26,16 +26,14 @@ env:
   memoryMax: 4500M
   buildJobs: 2
 
-# Paths more than one lane names. Each lane still lists the ones it owns.
-shared:
-  - "docs/design/[0-9][0-9]-*.md"
-  - Cargo.lock
-
 # Every session reads rules.md, authors then read author.md, then the role's file.
 prompts:
   preamble: scripts/agents/rules.md
   authorPreamble: scripts/agents/author.md
 
+# Each lane says what its role owns, in prose. The principal-engineer reads
+# them all, judges whether a PR leaves its author's lane (lane=out sends the
+# approval to Ben), and asks the owners of what a PR touches for a peer review.
 roles:
   ml:
     kind: author
@@ -43,72 +41,64 @@ roles:
     prompt: scripts/agents/ml-engineer.md
     model: sonnet
     budgetUsd: 15
-    lane:
-      include: ["sim/**", "ml/**", uv.lock, "docs/design/[0-9][0-9]-*.md"]
-      exclude: [sim/scenarios/red_team.py]
+    lane: >-
+      The simulator and the learned models: sim/ and ml/, and uv.lock. Not the
+      red-team scenario (sim/scenarios/red_team.py), which is the
+      security-engineer's. It may change the design docs (docs/design/NN-*.md)
+      for its own work.
   security:
     kind: author
     title: security-engineer
     prompt: scripts/agents/security-engineer.md
     model: sonnet
     budgetUsd: 15
-    lane:
-      include:
-        - "libs/wayfinder-auth/**"
-        - "libs/wayfinder-linksec/**"
-        - "libs/wayfinder/src/auth/**"
-        - libs/wayfinder/fuzz/fuzz_targets/verify_ogm.rs
-        - sim/scenarios/red_team.py
-        - "docs/design/[0-9][0-9]-*.md"
-        - Cargo.lock
+    lane: >-
+      Authentication and link security: libs/wayfinder-auth, libs/wayfinder-linksec,
+      the router's credential plane (libs/wayfinder/src/auth) and its OGM
+      verification fuzz target (libs/wayfinder/fuzz/fuzz_targets/verify_ogm.rs),
+      and the red-team scenario, sim/scenarios/red_team.py. Owns the
+      invariants on keys, credentials and what the wire may be trusted to carry.
+      It may change the design docs (docs/design/NN-*.md) and Cargo.lock for
+      its own work.
   routing:
     kind: author
     title: routing-engineer
     prompt: scripts/agents/routing-engineer.md
     model: sonnet
     budgetUsd: 15
-    lane:
-      include:
-        - "libs/batman/**"
-        - "libs/wayfinder/**"
-        - "libs/interfaces/**"
-        - "libs/wayfinder-test/**"
-        - "docs/design/[0-9][0-9]-*.md"
-        - Cargo.lock
-      # The router's credential plane is the security engineer's.
-      exclude: ["libs/wayfinder/src/auth/**", libs/wayfinder/fuzz/fuzz_targets/verify_ogm.rs]
+    lane: >-
+      The mesh router and its protocol: libs/batman, libs/wayfinder,
+      libs/interfaces and libs/wayfinder-test. Not the router's credential
+      plane (libs/wayfinder/src/auth and the verify_ogm fuzz target), which is
+      the security-engineer's. It may change the design docs
+      (docs/design/NN-*.md) and Cargo.lock for its own work.
   firmware:
     kind: author
     title: firmware-engineer
     prompt: scripts/agents/firmware-engineer.md
     model: sonnet
     budgetUsd: 15
-    lane:
-      include:
-        - "bins/wayfinder-{nrf52840,stm32f411,wl55jc,esp32}*/**"
-        - "libs/wayfinder-nrf/**"
-        - "libs/wayfinder-embedded-driver/**"
-        - "libs/wayfinder-fwupdate/**"
-        - "libs/{rylr998,rylr998-sim,ieee802154,at86rf233,nrf-ieee802154,blue,lora-link,wayfinder-link-utils}/**"
-        - "bins/rylr998-cli/**"
-        - scripts/stack-budget.py
-        - "docs/design/[0-9][0-9]-*.md"
-        - Cargo.lock
+    lane: >-
+      Everything that runs on a board: the firmware binaries
+      (bins/wayfinder-{nrf52840,stm32f411,wl55jc,esp32}*), libs/wayfinder-nrf,
+      libs/wayfinder-embedded-driver, libs/wayfinder-fwupdate, the radio and
+      link drivers (rylr998, rylr998-sim, ieee802154, at86rf233,
+      nrf-ieee802154, blue, lora-link, wayfinder-link-utils under libs/),
+      bins/rylr998-cli and scripts/stack-budget.py. Owns the stack and flash
+      budgets. Not the HIL rig, which is the hil-engineer's. It may change the
+      design docs (docs/design/NN-*.md) and Cargo.lock for its own work.
   hil:
     kind: author
     title: hil-engineer
     prompt: scripts/agents/hil-engineer.md
     model: opus
     budgetUsd: 15
-    lane:
-      # The rig's own CI workflow is a human's: agents cannot edit .github/.
-      include:
-        - "libs/wayfinder-hil/**"
-        - "nix/machines/hil-rig/**"
-        - example.hil.toml
-        - scripts/hil-rig-secrets.sh
-        - "docs/design/[0-9][0-9]-*.md"
-        - Cargo.lock
+    lane: >-
+      The hardware-in-the-loop rig and its tests: libs/wayfinder-hil, the rig's
+      machine config (nix/machines/hil-rig), example.hil.toml and
+      scripts/hil-rig-secrets.sh. Not the rig's CI workflow under .github/,
+      which is Ben's: agents do not edit .github/. It may change the design
+      docs (docs/design/NN-*.md) and Cargo.lock for its own work.
   principal:
     kind: reviewer
     title: principal-engineer

@@ -3,14 +3,17 @@
  * comment or review, which is where the loop keeps its per-PR state.
  *
  * ```
- * <!-- crew-review verdict=approve|changes|reject sha=<hex> [notes=N] [peers=a,b] [next=restart|human] -->
+ * <!-- crew-review verdict=approve|changes|reject sha=<hex> [notes=N] [peers=a,b] [lane=in|out] [next=restart|human] -->
  * ```
  *
  * `next=ben` (wayfinder's spelling) is read as `next=human`. `peers` names
  * author roles the reviewer wants a peer review from (see `peers.ts`).
+ * `lane=out` is the reviewer's judgement that the PR leaves its author's
+ * lane: an approval that carries it goes to a human. `lane=in`, or no
+ * `lane`, is the default.
  *
  * `reject` is the reviewer saying the PR should not exist at all: the loop
- * closes it (see `loop.ts`), and ignores any `notes`, `peers` or `next`.
+ * closes it (see `loop.ts`), and ignores any `notes`, `peers`, `lane` or `next`.
  *
  * A marker is a post's **first line, matched whole**, so a post carries at
  * most one. Anywhere else it could be smuggled in: a reviewer quoting the PR
@@ -26,6 +29,8 @@ export interface Marker {
   notes: number;
   /** Author roles asked for a peer review (`peers=`); empty when absent. */
   peers: string[];
+  /** The reviewer judged that the PR leaves its author's lane (`lane=out`). */
+  outOfLane: boolean;
   /** What the reviewer chose after the round cap: start over, or hand to a human. */
   next?: "restart" | "human";
 }
@@ -61,16 +66,17 @@ export function parseMarker(body: string, tags: readonly string[]): Marker | nul
   // Tags are validated as kebab-case by the config schema, so they need no escaping.
   const re = new RegExp(
     `^<!--\\s*(?:${tags.join("|")})\\s+verdict=(approve|changes|reject)\\s+sha=([0-9a-f]+)` +
-      `(?:\\s+notes=(\\d+))?(?:\\s+peers=(${ROLE_LIST}))?(?:\\s+next=(restart|human|ben))?\\s*-->$`,
+      `(?:\\s+notes=(\\d+))?(?:\\s+peers=(${ROLE_LIST}))?(?:\\s+lane=(in|out))?(?:\\s+next=(restart|human|ben))?\\s*-->$`,
   );
   const match = re.exec(firstLine(body));
   if (!match) return null;
-  const [, verdict, sha, notes, peers, next] = match;
+  const [, verdict, sha, notes, peers, lane, next] = match;
   const m: Marker = {
     verdict: verdict as Marker["verdict"],
     sha: sha!,
     notes: notes ? Number(notes) : 0,
     peers: peers ? peers.split(",") : [],
+    outOfLane: lane === "out",
   };
   if (next) m.next = next === "restart" ? "restart" : "human";
   return m;

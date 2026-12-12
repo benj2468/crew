@@ -6,6 +6,8 @@ const doc = baseDoc();
 doc.agentLogins = ["crew-bot[bot]"];
 doc.roles.backend.title = "backend-engineer";
 doc.roles.principal.title = "principal-engineer";
+doc.roles.security.title = "security-engineer";
+doc.roles.security.lane = "Authentication and key handling.\nThe nonce and replay rules are its invariants.";
 doc.gates = [{ name: "keys", paths: ["server/auth/**"], note: "Use the full `mr-review` skill." }];
 const c = cfg(doc);
 
@@ -68,9 +70,10 @@ describe("contextBlock", () => {
 describe("taskMessage", () => {
   const ctxText = "CONTEXT";
 
-  it("work: states the WIP limit and the branch prefix", () => {
+  it("work: states the WIP limit, the branch prefix and the role's lane", () => {
     expect(taskMessage(c, { mode: "work", role: "backend", open: 1 }, ctxText)).toBe(
-      "Mode: work\nOpen-PR limit: you have 1 open of 2 allowed.\nYour branch prefix: crew/backend/\n\nCONTEXT",
+      "Mode: work\nOpen-PR limit: you have 1 open of 2 allowed.\nYour branch prefix: crew/backend/\n" +
+        "Your lane: The HTTP server under server/, except its auth module, which is security's.\n\nCONTEXT",
     );
     expect(taskMessage(c, { mode: "work", role: "backend", open: 2 }, ctxText)).toContain(
       "you have 2 open of 2 allowed. AT LIMIT: start nothing new.",
@@ -89,7 +92,7 @@ describe("taskMessage", () => {
     );
   });
 
-  it("review: round, restarts, author, head, and the lane and gate notes", () => {
+  it("review: round, restarts, author, head, the lanes and the gate notes", () => {
     const msg = taskMessage(
       c,
       {
@@ -99,7 +102,6 @@ describe("taskMessage", () => {
         round: 2,
         restarts: 0,
         head: "beef01",
-        outOfLane: ["README.md", "server/auth/k.rs"],
         gates: ["keys"],
       },
       ctxText,
@@ -108,8 +110,15 @@ describe("taskMessage", () => {
       "Mode: review 12 round=2/3 restarts=0/1",
       "Author: backend-engineer. Head commit to review: beef01. Check it out with `gh pr checkout 12`.",
     ]);
-    expect(msg).toContain("Files outside the backend-engineer lane");
-    expect(msg).toContain("\n  README.md\n  server/auth/k.rs");
+    expect(msg).toContain("\nThe backend-engineer lane: The HTTP server under server/, except its auth module, which is security's.\n");
+    // Every other lane, by the name peers= takes, continuation lines indented under it.
+    expect(msg).toContain(
+      "\nThe team's other lanes:\n  security-engineer (peers=security): Authentication and key handling.\n" +
+        "    The nonce and replay rules are its invariants.\n",
+    );
+    expect(msg).not.toMatch(/\(peers=backend\)/);
+    expect(msg).toContain("peers=<role>");
+    expect(msg).toContain("lane=out");
     expect(msg).toContain("keys");
     expect(msg).toContain("Use the full `mr-review` skill.");
     expect(msg.endsWith("\n\nCONTEXT")).toBe(true);
@@ -127,6 +136,8 @@ describe("taskMessage", () => {
       "Author: backend-engineer. Head commit to review: beef01. Check it out with `gh pr checkout 12`.",
     ]);
     expect(msg).toMatch(/your own lane/);
+    expect(lines).toContain("Your lane: Authentication and key handling.");
+    expect(lines).toContain("  The nonce and replay rules are its invariants.");
     expect(msg).toContain("principal-engineer");
     expect(lines).toContain("<!-- crew-peer-review role=security sha=beef01 verdict=approve -->");
     expect(msg).toContain("verdict=concerns");

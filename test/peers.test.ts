@@ -4,7 +4,7 @@ import { parsePeerReview, parseReviewRequest, peerRequests } from "../src/peers.
 import { baseDoc, cfg } from "./fixtures.js";
 
 const doc = baseDoc();
-doc.roles.frontend = { kind: "author", prompt: "agents/frontend.md", model: "claude-sonnet-5-5", lane: { include: ["web/**"] } };
+doc.roles.frontend = { kind: "author", prompt: "agents/frontend.md", model: "claude-sonnet-5-5", lane: "The web client, web/." };
 const c = cfg(doc);
 
 const at = (d: number) => `2026-11-0${d}T00:00:00Z`;

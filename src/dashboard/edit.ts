@@ -3,7 +3,7 @@
  * `crew.yaml` text.
  *
  * The config is edited as a YAML *document*, not re-serialised from the
- * parsed object, so the comments that explain wayfinder's lanes survive and
+ * parsed object, so the comments that explain wayfinder's config survive and
  * the PR diff shows only what the manager changed.
  */
 import { isNode, isScalar, isSeq, parseDocument } from "yaml";
@@ -19,8 +19,8 @@ export interface RoleEdit {
   budgetUsd?: number;
   /** Prompt file path, relative to the control repo's root. */
   prompt: string;
-  /** Authors only. */
-  lane?: { include: string[]; exclude: string[] };
+  /** What the role owns, in prose. Authors only. */
+  lane?: string;
   /** A cron expression, authors only; absent means "not scheduled". */
   schedule?: string;
   /** The prompt file's full new text. */
@@ -34,7 +34,7 @@ export function roleEditFrom(config: Config, name: string, promptText: string): 
   const e: RoleEdit = { name, kind: r.kind, model: r.model, prompt: r.prompt, promptText };
   if (r.title !== undefined) e.title = r.title;
   if (r.budgetUsd !== undefined) e.budgetUsd = r.budgetUsd;
-  if (r.kind === "author") e.lane = { include: [...r.lane.include], exclude: [...r.lane.exclude] };
+  if (r.kind === "author") e.lane = r.lane;
   const sched = config.schedule[name];
   if (sched !== undefined) e.schedule = sched;
   return e;
@@ -43,24 +43,15 @@ export function roleEditFrom(config: Config, name: string, promptText: string): 
 /** The outcome of {@link parseRoleForm}. */
 export type FormResult = { ok: true; edit: RoleEdit } | { ok: false; errors: string[] };
 
-/** One pathspec per line; blank lines and `#` comments dropped. */
-function specLines(s: string | null): string[] {
-  return (s ?? "")
-    .split(/\r?\n|\r/)
-    .map((l) => l.trim())
-    .filter((l) => l !== "" && !l.startsWith("#"));
-}
-
 /**
  * Read the editor form: `name`, `kind`, `title`, `model`, `budgetUsd`,
- * `prompt`, `include`/`exclude` (one pathspec per line; blank lines and lines
- * starting with `#` dropped), `schedule`, `promptText`.
+ * `prompt`, `lane`, `schedule`, `promptText`.
  *
- * Normalises browser line endings (`\r\n` → `\n`) in `promptText`, since a
- * textarea submits CRLF and the PR would otherwise rewrite every line.
- * Rejects a missing name, model or prompt path, an unknown kind, a budget
- * that is not a positive number, and a prompt path that is absolute or
- * climbs out of the repo (`..`).
+ * Normalises browser line endings (`\r\n` → `\n`) in `lane` and
+ * `promptText`, since a textarea submits CRLF and the PR would otherwise
+ * rewrite every line. Rejects a missing name, model or prompt path, an
+ * unknown kind, an author with no lane, a budget that is not a positive
+ * number, and a prompt path that is absolute or climbs out of the repo (`..`).
  */
 export function parseRoleForm(form: URLSearchParams): FormResult {
   const errors: string[] = [];
@@ -72,10 +63,12 @@ export function parseRoleForm(form: URLSearchParams): FormResult {
   const title = get("title");
   const budget = get("budgetUsd");
   const schedule = get("schedule");
+  const lane = get("lane").replace(/\r\n?/g, "\n");
 
   if (!/^[a-z][a-z0-9-]*$/.test(name)) errors.push("name: required, lowercase kebab-case");
   if (kind !== "author" && kind !== "reviewer") errors.push("kind: must be author or reviewer");
   if (!model) errors.push("model: required");
+  if (kind === "author" && !lane) errors.push("lane: required for an author, a description of what it owns");
   if (!isRepoRelativePath(prompt)) errors.push("prompt: required, a path inside the control repo (no leading /, no ..)");
   let budgetUsd: number | undefined;
   if (budget !== "") {
@@ -94,7 +87,7 @@ export function parseRoleForm(form: URLSearchParams): FormResult {
   if (title) edit.title = title;
   if (budgetUsd !== undefined) edit.budgetUsd = budgetUsd;
   if (edit.kind === "author") {
-    edit.lane = { include: specLines(form.get("include")), exclude: specLines(form.get("exclude")) };
+    edit.lane = lane;
     if (schedule) edit.schedule = schedule;
   }
   return { ok: true, edit };
@@ -126,9 +119,7 @@ export function applyRoleEdit(configText: string, edit: RoleEdit, isNew: boolean
     role.prompt = edit.prompt;
     role.model = edit.model;
     if (edit.budgetUsd !== undefined) role.budgetUsd = edit.budgetUsd;
-    if (edit.kind === "author" && edit.lane) {
-      role.lane = edit.lane.exclude.length ? { include: edit.lane.include, exclude: edit.lane.exclude } : { include: edit.lane.include };
-    }
+    if (edit.kind === "author" && edit.lane) role.lane = edit.lane;
     doc.setIn(["roles", edit.name], doc.createNode(role));
     changed = true;
   } else {
@@ -166,10 +157,7 @@ export function applyRoleEdit(configText: string, edit: RoleEdit, isNew: boolean
     setIf(["prompt"], edit.prompt);
     setIf(["model"], edit.model);
     setIf(["budgetUsd"], edit.budgetUsd);
-    if (edit.kind === "author" && edit.lane) {
-      setIf(["lane", "include"], edit.lane.include);
-      setIf(["lane", "exclude"], edit.lane.exclude.length ? edit.lane.exclude : undefined);
-    }
+    if (edit.kind === "author" && edit.lane) setIf(["lane"], edit.lane);
   }
 
   const sched = ["schedule", edit.name];
@@ -191,7 +179,7 @@ const show = (v: unknown) => (v === undefined ? "(none)" : String(v));
 
 /**
  * Field-level changes to one role between two configs, as short lines for a
- * PR body: `model: sonnet → opus`, `lane include: + libs/x/**`,
+ * PR body: `model: sonnet → opus`, `lane rewritten`,
  * `schedule: (none) → 0 * * * *`, `new author role`.
  */
 export function describeRoleChanges(before: Config, after: Config, name: string): string[] {
@@ -203,12 +191,7 @@ export function describeRoleChanges(before: Config, after: Config, name: string)
   for (const k of ["title", "model", "budgetUsd", "prompt"] as const) {
     if (b[k] !== a[k]) out.push(`${k}: ${show(b[k])} → ${show(a[k])}`);
   }
-  const lb = b.kind === "author" ? b.lane : { include: [], exclude: [] };
-  const la = a.kind === "author" ? a.lane : { include: [], exclude: [] };
-  for (const part of ["include", "exclude"] as const) {
-    for (const s of la[part]) if (!lb[part].includes(s)) out.push(`lane ${part}: + ${s}`);
-    for (const s of lb[part]) if (!la[part].includes(s)) out.push(`lane ${part}: - ${s}`);
-  }
+  if (b.kind === "author" && a.kind === "author" && b.lane !== a.lane) out.push("lane rewritten");
   if (before.schedule[name] !== after.schedule[name]) {
     out.push(`schedule: ${show(before.schedule[name])} → ${show(after.schedule[name])}`);
   }

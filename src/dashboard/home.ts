@@ -122,7 +122,7 @@ ${feedList(d.feed, d.since, d.now)}
 <section class="elsewhere"><h2>Look closer</h2><ul>
 <li><a href="/prs">Pull requests</a>: every open agent PR and where it is in review.</li>
 <li><a href="/runs">Runs</a>: what each session was asked, what it did, and its transcript.</li>
-<li><a href="/lanes">Lanes</a>: which files each agent owns.</li>
+<li><a href="/lanes">Lanes</a>: what each agent owns, and the gates.</li>
 <li><a href="/config">Config</a>: models, budgets, schedules and limits.${d.notes.note ? html` <span class="quiet">${d.notes.note}.</span>` : ""}</li>
 </ul></section>`;
 }
@@ -213,6 +213,6 @@ ${p.text === null ? html`<p class="notice bad">Not found at the ref.</p>` : html
 <dt>Model</dt><dd><code>${r.model}</code></dd>
 <dt>Budget</dt><dd>${r.budgetUsd !== undefined ? `${usd(r.budgetUsd)} per session` : "no cap"}</dd>
 <dt>Schedule</dt><dd>${sched ? html`${describeCron(sched)} <code>${sched}</code>` : "none"}</dd>
-${r.kind === "author" ? html`<dt>Lane</dt><dd><ul class="plain">${r.lane.include.map((s) => html`<li><code>${s}</code></li>`)}</ul>${r.lane.exclude.length ? html`except <ul class="plain">${r.lane.exclude.map((s) => html`<li><code>${s}</code></li>`)}</ul>` : ""}</dd>` : ""}
+${r.kind === "author" ? html`<dt>Lane</dt><dd class="prose">${r.lane}</dd>` : ""}
 </dl><p><a class="button" href="${edit}">Edit role and prompt</a></p></details></section>`;
 }

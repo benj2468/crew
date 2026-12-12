@@ -156,6 +156,7 @@ export function reasonPhrases(text: string): string[] {
     .filter(Boolean)
     .map((c) => {
       let m: RegExpExecArray | null;
+      if (/^the \S+ judged it outside the \S+ lane$/.test(c)) return "the reviewer judged it outside its lane";
       if ((m = /^it changes files outside the \S+ lane \(([^)]*)\)/.exec(c))) {
         const n = m[1]!.split(",").filter((x) => x.trim()).length;
         return `it changes ${n} file${n === 1 ? "" : "s"} outside its lane`;

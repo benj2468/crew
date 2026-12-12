@@ -36,8 +36,8 @@ a second, real project would need.
 |---|---|
 | **Project** | The unit a team works on: one or more GitHub repos, plus a *control repo* that holds the team's config. A one-repo project is its own control repo. |
 | **Role** | One agent identity: a prompt, a model, a budget and a kind (`author` or `reviewer`). |
-| **Lane** | What an author role owns: a set of `(repo, glob)` includes and excludes. Lanes do not overlap; `crew check` rejects a config where they do. |
-| **Gate** | A path set or condition that sends an approved PR to a human whoever wrote it: keys, credentials, the wire format, files outside the author's lane. |
+| **Lane** | What an author role owns, described in prose: the code, the invariants it answers for, and where its edges are. Not a path list: whether a PR leaves its lane is the reviewer's judgement (see "Lanes"). |
+| **Gate** | A path set or condition that sends an approved PR to a human whoever wrote it: keys, credentials, the wire format, a PR the reviewer judges out of lane. |
 | **Human** | A GitHub login whose word outranks every agent's. Only humans merge. |
 | **Run** | One agent session: one role, one mode (`work`, `respond`, `notes`, `review`, `peer-review`, `sweep`), one bounded task. |
 | **Cycle** | The review rounds on one PR between two human hand-backs. Capped. |
@@ -66,12 +66,11 @@ roles:
     prompt: .crew/roles/security-engineer.md
     model: claude-sonnet-5-5
     budgetUsd: 10
-    lane:
-      include:
-        - wayfinder:libs/wayfinder-auth/**
-        - wayfinder:libs/wayfinder-linksec/**
-        - wayfinder:libs/wayfinder/src/auth/**
-        - wayfinder:sim/scenarios/red_team.py
+    lane: >-
+      Authentication and link security: libs/wayfinder-auth,
+      libs/wayfinder-linksec, the router's credential plane
+      (libs/wayfinder/src/auth) and the red-team scenario. Owns the
+      invariants on keys, credentials and what the wire may be trusted to carry.
   principal:
     kind: reviewer
     prompt: .crew/roles/principal-engineer.md
@@ -79,7 +78,6 @@ roles:
 gates:
   - name: keys-or-wire
     paths: [wayfinder:libs/wayfinder-auth/**, wayfinder:libs/wayfinder-protos/**]
-  - name: out-of-lane                  # built in, listed for clarity
 limits: {wipPerRole: 2, roundsPerCycle: 3, restartsPerCycle: 1, runTimeout: 90m}
 schedule:
   security: "20 * * * *"
@@ -98,8 +96,11 @@ review and a human merge. (wayfinder: `AGENT_REF`, `git archive` of
 machine-readable marker line at the top of each review:
 
 ```
-<!-- crew-review verdict=approve|changes|reject sha=<head> notes=N peers=a,b next=restart|human -->
+<!-- crew-review verdict=approve|changes|reject sha=<head> notes=N peers=a,b lane=in|out next=restart|human -->
 ```
+
+`lane=out` is the reviewer's judgement that the PR leaves its author's lane
+(see "Lanes"); only the approval's counts.
 
 Peer reviews (see "Communication") add two more, read the same way:
 
@@ -162,7 +163,13 @@ human can read:
   round it means the round cap hands the PR to a human. A peer that posts
   nothing, or ends blocked, gets `verdict=none` posted on its behalf, never
   an escalation, so no request is retried forever. A peer review never
-  changes a PR's state.
+  changes a PR's state. A peer is told its own lane, and reviews the PR for
+  what it means to the code and invariants it owns.
+- **The reviewer brings in the owners.** Its review task carries the
+  author's lane and every other role's, each with the name `peers=` takes.
+  When a PR touches what another lane owns (a firmware change that alters a
+  routing invariant, say), the reviewer names that role in `peers=` before it
+  approves, so the owner reviews the change to its code.
 - **One log issue per role** carries a Done/Next/Blocked comment per run.
   Every author reads the others' latest entries before choosing work, which is
   how two lanes avoid colliding.
@@ -226,21 +233,45 @@ credentials.
 Branch protection requires a human's review and does not let the App bypass
 it. Since the App, not the human, opens PRs, that review is a real one.
 
-### 2. The post-run diff check (authoritative)
+### 2. The post-run checks (authoritative)
 
-After every authoring run, crew diffs the role's branch against its lane and
-the gates, and labels the PR from that diff, not from what the agent says it
-did. This is the check that cannot be talked around: an agent with Bash can
-write any file in its worktree, so in-session path checks are fast feedback,
-not a boundary. The branch prefix (`crew/<role>/…`) is how a PR is attributed
-to a role, and a push to any other branch is refused at layer 3.
+After every authoring run, crew diffs the role's branch against the gates,
+and labels the PR from that diff, not from what the agent says it did. This
+is the check that cannot be talked around: an agent with Bash can write any
+file in its worktree. The branch prefix (`crew/<role>/…`) is how a PR is
+attributed to a role, and a push to any other branch is refused at layer 3.
+
+#### Lanes
+
+Lanes are judged, not matched. A path list says what a role may touch, but
+not why: it cannot tell a firmware change that has to bump a shared
+interface from one that wanders into routing, and every lane drawn tight
+enough to mean something sends routine PRs to a human. So a lane is prose,
+and the reviewer, which reads the whole diff anyway, decides:
+
+- The review task gives the reviewer the author's lane and every other
+  role's.
+- A PR that touches what another lane owns gets that owner's peer review
+  first (`peers=<role>`), so the owner, not the author, speaks for that code.
+- A PR that leaves the author's lane, justified or not, carries `lane=out` on
+  its approval, and an approval that carries it goes to a human, as a gate
+  does. Only the approval's judgement counts: a `lane=out` on a round that
+  asked for changes does not stick once the author moves the work back.
+
+The cost is that the lane is only as sharp as its prose and the reviewer's
+reading of it. Gates stay path lists for that reason: keys, credentials and
+the wire format go to a human whatever anyone judges. On the dashboard, a role
+the reviewer keeps judging out of lane is an insight on its page: the lane
+says too little, or the prompt lets the role wander.
 
 ### 3. In-session policy (Agent SDK)
 
 - A **`PreToolUse` hook** (fires on every tool call, unlike `canUseTool`, which
   only fires when a call would otherwise prompt) that denies, with
   `permissionDecision: 'deny'` and a reason the agent sees:
-  - `Edit`/`Write` outside the role's lane (a soft wall, see layer 2);
+  - any `Edit`/`Write` by the reviewer or a peer, and outside the worktree
+    and scratch dirs by anyone (an author may edit its whole worktree: its
+    lane is judged at layer 2);
   - `git push` to anything but the role's prefix, any force push, a push to
     the default branch;
   - `gh pr merge`, `gh pr close/reopen`, label edits, `gh workflow run`;
@@ -285,7 +316,7 @@ crew review          drive every waiting PR through review
 crew sweep           reviewer comments on whatever the loop missed
 crew poke            start a role now if a human has the last word on its PR
 crew status          PRs, states, rounds
-crew check           validate crew.yaml (lanes overlap? prompts exist?)
+crew check           validate crew.yaml (prompts exist? gates match files?)
 crew dry-run <cmd>   print every decision and GitHub write, do none
 ```
 

@@ -290,13 +290,29 @@ describe("runReview", () => {
     expect(gh.comments[0]!.body).toMatch(/restart again, but all 1 restart\(s\) are used/);
   });
 
-  it("sends an approved PR to a human when it leaves its lane or trips a gate", async () => {
-    const gh = new FakeGitHub([{ files: ["server/a.rs", "server/auth/k.rs"] }]).script(approve());
+  it("sends an approved PR to a human when the reviewer judges it out of lane, and when it trips a gate", async () => {
+    const gh = new FakeGitHub([{ files: ["server/a.rs", "server/auth/k.rs"] }]).script(approve(1, " lane=out"));
     await runReview(c, gh);
-    expect(gh.tasks[0]).toMatchObject({ outOfLane: ["server/auth/k.rs"], gates: ["keys"] });
+    expect(gh.tasks[0]).toMatchObject({ gates: ["keys"] });
     expect(gh.labelsOf(1)).toEqual(["crew::approved", "crew::backend", "crew::needs-human"]);
-    expect(gh.comments[0]!.body).toMatch(/approved this, but it needs a human's review before merging: .*outside the backend lane \(server\/auth\/k\.rs\).*keys/);
+    expect(gh.comments[0]!.body).toMatch(
+      /approved this, but it needs a human's review before merging: the principal-engineer judged it outside the backend lane; it touches keys \(server\/auth\/k\.rs\)/,
+    );
     expect(gh.comments[0]!.body).toMatch(/\n\ncc @alice$/);
+  });
+
+  it("takes the reviewer's word on the lane: no lane=out and no gate is a plain approval, whatever the files", async () => {
+    const gh = new FakeGitHub([{ files: ["server/a.rs", "README.md"] }]).script(approve(1, " lane=in"));
+    await runReview(c, gh);
+    expect(gh.labelsOf(1)).toEqual(["crew::approved", "crew::backend"]);
+    expect(gh.comments).toEqual([]);
+  });
+
+  it("reads lane=out from the approval only: an earlier round's judgement does not stick", async () => {
+    const gh = new FakeGitHub([{}]).script(changes(1, " lane=out"), pushes(1, "bbb002"), approve());
+    await runReview(c, gh);
+    expect(modes(gh)).toEqual(["review", "respond", "review"]);
+    expect(gh.labelsOf(1)).toEqual(["crew::approved", "crew::backend"]);
   });
 
   it("re-queues an approved PR whose head moved, and reviews it", async () => {

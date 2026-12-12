@@ -7,7 +7,7 @@
  * transcripts, logs and GitHub is escaped wherever it lands. No page carries
  * a script.
  */
-import { showPath, type Problem } from "../check.js";
+import { showPath } from "../check.js";
 import type { Config, RepoPath } from "../config.js";
 import type { Marker } from "../markers.js";
 import type { LoopState, PrStatus } from "../status.js";
@@ -15,7 +15,7 @@ import { unifiedDiff } from "./diff.js";
 import type { RoleEdit } from "./edit.js";
 import { describeCron, modelName, reasonPhrases, stateWords, taskPhrase } from "./humanize.js";
 import { html, type SafeHtml } from "./html.js";
-import type { OwnershipView } from "./lanesview.js";
+import type { LanesView } from "./lanesview.js";
 import type { ConfigNotes } from "./overview.js";
 import type { EditPreview } from "./preview.js";
 import type { Proposal, RecordedCall, Submitted } from "./proposal.js";
@@ -29,7 +29,6 @@ import { fmtTime, freshness, prLink, problemList, resultTag, roleLink, runLink, 
 export interface ConfigData {
   config: Config;
   notes: ConfigNotes;
-  owned: Map<string, number>;
 }
 
 /** `/config`: every role's settings, the limits, gates and the check's findings. */
@@ -39,13 +38,13 @@ export function configPage(d: ConfigData): SafeHtml {
   return html`<h1>Config</h1>
 <p class="lede">The team's settings, read from the control repo's default branch. Changes go through a pull request: edit a role from its page.</p>
 ${d.notes.errors.length ? html`<section><h2>Problems to fix</h2>${problemList(d.notes.errors)}</section>` : ""}
-<section><h2>Roles</h2><table><thead><tr><th>Role</th><th>Model</th><th>Budget per session</th><th>Schedule</th><th>Lane</th><th></th></tr></thead><tbody>${Object.entries(
+<section><h2>Roles</h2><table><thead><tr><th>Role</th><th>Model</th><th>Budget per session</th><th>Schedule</th><th></th></tr></thead><tbody>${Object.entries(
     c.roles,
   ).map(
     ([name, r]) => html`<tr><td>${roleLink(name)}<div class="quiet">${r.title ?? ""}${r.kind === "reviewer" ? " (reviewer)" : ""}</div></td>
 <td>${modelName(r.model)} <span class="quiet"><code>${r.model}</code></span></td><td class="num">${r.budgetUsd !== undefined ? usd(r.budgetUsd) : "no cap"}</td>
 <td>${c.schedule[name] ? html`${describeCron(c.schedule[name]!)} <span class="quiet"><code>${c.schedule[name]}</code></span>` : html`<span class="quiet">not scheduled</span>`}</td>
-<td>${r.kind === "author" ? `${d.owned.get(name) ?? 0} files` : ""}</td><td><a href="/roles/${encodeURIComponent(name)}/edit">Edit</a></td></tr>`,
+<td><a href="/roles/${encodeURIComponent(name)}/edit">Edit</a></td></tr>`,
   )}</tbody></table><p><a class="button" href="/roles/new">Add a role</a></p></section>
 <section class="cols"><div><h2>Limits</h2><dl>
 <dt>Open PRs per agent</dt><dd>${c.limits.wipPerRole}</dd><dt>Review rounds per cycle</dt><dd>${c.limits.roundsPerCycle}</dd>
@@ -55,7 +54,7 @@ ${d.notes.errors.length ? html`<section><h2>Problems to fix</h2>${problemList(d.
 <dt>GitHub</dt><dd>${c.github.app ? `the ${c.github.app} App` : "the operator's gh login"}</dd><dt>Claude usage</dt><dd>${c.backend.kind}</dd></dl></div></section>
 <section><h2>Gates</h2><p class="quiet">An approved PR that touches these goes to a human, whoever wrote it.</p><ul>${c.gates.map(
     (g) => html`<li><b>${g.name}</b>: ${g.paths.map((p) => html`<code>${p}</code> `)}</li>`,
-  )}<li><b>Out of lane</b>: any file outside the author's lane.</li></ul></section>
+  )}<li><b>Out of lane</b>: any PR the reviewer judges outside its author's <a href="/lanes">lane</a>.</li></ul></section>
 ${d.notes.warnings.length ? html`<section><h2>Notes from crew check</h2>${d.notes.note ? html`<p>${d.notes.note}.</p>` : ""}<details><summary>All ${d.notes.warnings.length}</summary>${problemList(d.notes.warnings)}</details></section>` : ""}`;
 }
 
@@ -67,31 +66,17 @@ function pathList(config: Config, paths: readonly RepoPath[], max = 400): SafeHt
   }</ul>`;
 }
 
-function dirTable(dirs: readonly { dir: string; files: number }[], total: number, max = 60): SafeHtml {
-  return html`<table class="dirs"><tbody>${dirs.slice(0, max).map(
-    (d) => html`<tr><td><code>${d.dir}</code></td><td class="num">${d.files}</td><td><meter min="0" max="${total || 1}" value="${d.files}"></meter></td></tr>`,
-  )}${dirs.length > max ? html`<tr><td class="quiet" colspan="3">${dirs.length - max} more</td></tr>` : ""}</tbody></table>`;
-}
-
-/** `/lanes`: ownership over the ref's tree. */
-export function lanesPage(config: Config, v: OwnershipView): SafeHtml {
+/** `/lanes`: what each author owns, as the reviewer reads it, and the files each gate covers. */
+export function lanesPage(config: Config, v: LanesView): SafeHtml {
   return html`<h1>Lanes</h1>
-<p class="lede">${v.total} files at the ref. ${v.total - v.unownedCount} belong to a lane or are shared; ${v.unownedCount} belong to no one, so a change there goes to you.</p>
-${v.overlaps.length ? html`<section><h2>Claimed twice</h2>${problemList(v.overlaps.map((o) => ({ level: "error", message: `${showPath(config, o.path)}: ${o.roles.join(", ")}` }) as Problem))}</section>` : ""}
-<section><h2>Who owns what</h2>${v.lanes.map((l) => {
-    const role = config.roles[l.role];
-    const lane = role?.kind === "author" ? role.lane : { include: [], exclude: [] };
-    return html`<details class="lane"><summary><b>${l.role}</b>, ${l.files.length} files</summary>
-<div class="cols"><div><h3>Includes</h3><ul class="plain">${lane.include.map((s) => html`<li><code>${s}</code></li>`)}</ul>
-${lane.exclude.length ? html`<h3>Except</h3><ul class="plain">${lane.exclude.map((s) => html`<li><code>${s}</code></li>`)}</ul>` : ""}
-<p><a href="/roles/${encodeURIComponent(l.role)}/edit">Edit this lane</a></p></div>
-<div><h3>By directory</h3>${dirTable(l.dirs, l.files.length)}</div></div>
-<details><summary>All ${l.files.length} files</summary>${pathList(config, l.files)}</details></details>`;
-  })}</section>
-<section><h2>Shared</h2><p class="quiet">Any lane that names these may change them.</p><p>${config.shared.map((s) => html`<code>${s}</code> `)}</p>
-<details><summary>${v.shared.length} shared files</summary>${pathList(config, v.shared)}</details></section>
-<section><h2>Gates</h2>${v.gates.map((g) => html`<details><summary><b>${g.name}</b>, ${g.files.length} files</summary>${pathList(config, g.files)}</details>`)}</section>
-<section><h2>In no lane</h2>${dirTable(v.unowned, v.unownedCount)}</section>`;
+<p class="lede">What each agent owns, in its own words. The reviewer reads these, judges whether a PR leaves its author's lane, and asks the agents whose lanes it touches for a peer review. A PR it approves as out of lane comes to you, as does one that trips a gate.</p>
+<section><h2>Who owns what</h2>${v.lanes.map(
+    (l) => html`<div class="lane"><h3>${config.roles[l.role]?.title ?? l.role}</h3><p class="prose">${l.lane}</p>
+<p><a href="/roles/${encodeURIComponent(l.role)}/edit">Edit this lane</a></p></div>`,
+  )}</section>
+<section><h2>Gates</h2><p class="quiet">Of the ${v.total} files at the ref, these send an approved PR to you, whoever wrote it.</p>${v.gates.map(
+    (g) => html`<details><summary><b>${g.name}</b>, ${g.files.length} files</summary>${pathList(config, g.files)}</details>`,
+  )}</section>`;
 }
 
 // ---------------------------------------------------------------- PRs
@@ -261,10 +246,7 @@ ${opts.formErrors?.length ? html`<ul class="problems">${opts.formErrors.map((x) 
 <label>Schedule, as cron <input name="schedule" value="${e.schedule ?? ""}" placeholder="20 * * * *"></label>
 <label class="wide">Prompt file <input name="prompt" value="${e.prompt}" required></label>
 </div>
-<div class="grid">
-<label>Lane: paths it owns, one per line<textarea name="include" rows="8">${"\n"}${(e.lane?.include ?? []).join("\n")}</textarea></label>
-<label>Except these<textarea name="exclude" rows="8">${"\n"}${(e.lane?.exclude ?? []).join("\n")}</textarea></label>
-</div>
+<label class="wide">Lane: what it owns, in prose. The reviewer judges its PRs against this, so name the code, the invariants it answers for, and where its edges are.<textarea name="lane" rows="6">${"\n"}${e.lane ?? ""}</textarea></label>
 <label class="wide">Its own prompt, Markdown<textarea name="promptText" rows="30">${"\n"}${e.promptText}</textarea></label>
 <p class="buttons"><button name="action" value="preview">Preview</button> <button name="action" value="propose" class="primary">Propose as a pull request</button>
 ${opts.isNew ? "" : html` <a href="/roles/${encodeURIComponent(e.name)}">Cancel</a>`}</p>
@@ -279,10 +261,6 @@ ${p.blocking ? html`<p class="notice bad">It breaks the config check, so it can'
 <ul>${p.changes.map((c) => html`<li>${c}</li>`)}</ul>
 ${p.introduced.length ? html`<h3>New check findings</h3>${problemList(p.introduced)}` : ""}
 ${p.resolved.length ? html`<h3>Fixed check findings</h3><ul>${p.resolved.map((x) => html`<li><s>${x.message}</s></li>`)}</ul>` : ""}
-${p.lane ? html`<h3>Lane</h3><p>From ${p.lane.before} to ${p.lane.after} files: ${p.lane.gained.length} gained, ${p.lane.lost.length} lost.</p>
-${p.lane.newOverlaps.length ? problemList(p.lane.newOverlaps.map((o) => ({ level: "error", message: `${showPath(config, o.path)} would be in two lanes: ${o.roles.join(", ")}` }) as Problem)) : ""}
-<div class="cols"><details${p.lane.gained.length ? html` open` : ""}><summary>Gains ${p.lane.gained.length}</summary>${pathList(config, p.lane.gained, 200)}</details>
-<details${p.lane.lost.length ? html` open` : ""}><summary>Loses ${p.lane.lost.length}</summary>${pathList(config, p.lane.lost, 200)}</details></div>` : ""}
 <h3>The pull request it would open</h3>${proposalBlock(p.proposal)}</section>`;
 }
 

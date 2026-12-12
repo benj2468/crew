@@ -9,7 +9,6 @@ function ctx(over: Partial<PolicyContext> = {}): PolicyContext {
   return {
     config: c,
     role: "backend",
-    repo: "acme/app",
     worktree: WT,
     tmpDirs: ["/tmp"],
     secretPaths: ["/home/op/.config/crew", "/home/op/.ssh", "/home/op/.config/gh"],
@@ -22,20 +21,16 @@ const bash = (command: string, over?: Partial<PolicyContext>) => checkToolCall(c
 const reviewer = { role: "principal" };
 
 describe("checkToolCall: file edits", () => {
-  it("allows an author to edit inside its lane, by absolute or relative path", () => {
+  it("allows an author to edit anywhere in its worktree, by absolute or relative path", () => {
     expect(checkToolCall(ctx(), "Edit", { file_path: `${WT}/server/main.rs` })).toBeNull();
     expect(checkToolCall(ctx(), "Write", { file_path: "server/new.rs" })).toBeNull();
-    expect(checkToolCall(ctx(), "Edit", { file_path: `${WT}/Cargo.lock` })).toBeNull();
+    // Another role's code: whether that leaves the lane is the reviewer's call, not the policy's.
+    expect(checkToolCall(ctx(), "Edit", { file_path: `${WT}/server/auth/key.rs` })).toBeNull();
+    expect(checkToolCall(ctx(), "NotebookEdit", { notebook_path: `${WT}/docs/x.ipynb` })).toBeNull();
   });
 
-  it("denies an author's edit outside its lane, naming the path", () => {
-    expect(checkToolCall(ctx(), "Edit", { file_path: `${WT}/server/auth/key.rs` })).toMatch(/server\/auth\/key\.rs.*lane/);
-    expect(checkToolCall(ctx(), "Write", { file_path: `${WT}/README.md` })).toMatch(/lane/);
-    expect(checkToolCall(ctx(), "NotebookEdit", { notebook_path: `${WT}/docs/x.ipynb` })).toMatch(/lane/);
-  });
-
-  it("does not let ../ climb out of the lane", () => {
-    expect(checkToolCall(ctx(), "Edit", { file_path: `${WT}/server/../README.md` })).toMatch(/lane/);
+  it("does not let ../ climb out of the worktree", () => {
+    expect(checkToolCall(ctx(), "Edit", { file_path: `${WT}/../wt-security/server/a.rs` })).toMatch(/outside the worktree/);
   });
 
   it("denies edits to the worktree's git metadata", () => {
@@ -166,7 +161,7 @@ describe("checkToolCall: git push", () => {
 describe("checkToolCall: a read-only (peer review) session", () => {
   const peer = { role: "backend", readOnly: true };
 
-  it("denies every edit in the worktree, even inside the role's own lane", () => {
+  it("denies every edit in the worktree, even to the role's own code", () => {
     expect(checkToolCall(ctx(peer), "Edit", { file_path: `${WT}/server/main.rs` })).toMatch(/peer review does not edit files/);
     expect(checkToolCall(ctx(peer), "Write", { file_path: "server/new.rs" })).toMatch(/peer review/);
     expect(checkToolCall(ctx(peer), "NotebookEdit", { notebook_path: `${WT}/server/x.ipynb` })).toMatch(/peer review/);

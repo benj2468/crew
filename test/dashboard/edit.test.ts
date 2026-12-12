@@ -12,15 +12,12 @@ roles:
     prompt: agents/backend.md
     model: sonnet
     budgetUsd: 10
-    lane:
-      include: ["server/**", Cargo.lock]
-      # auth is security's
-      exclude: ["server/auth/**"]
+    # auth is security's
+    lane: The HTTP server under server/, except auth.
   principal:
     kind: reviewer
     prompt: agents/principal.md
     model: opus
-shared: [Cargo.lock]
 # hourly
 schedule:
   backend: "0 * * * *"
@@ -47,7 +44,7 @@ describe("roleEditFrom", () => {
       model: "sonnet",
       budgetUsd: 10,
       prompt: "agents/backend.md",
-      lane: { include: ["server/**", "Cargo.lock"], exclude: ["server/auth/**"] },
+      lane: "The HTTP server under server/, except auth.",
       schedule: "0 * * * *",
       promptText: "P",
     });
@@ -68,8 +65,7 @@ describe("parseRoleForm", () => {
     kind: "author",
     model: "sonnet",
     prompt: "agents/docs.md",
-    include: "docs/**\n\n# comment\n  README.md  \r\n",
-    exclude: "",
+    lane: "  The docs.\r\nNot the code.\r\n",
     budgetUsd: "5",
     title: "docs-writer",
     schedule: " 10 * * * * ",
@@ -86,7 +82,7 @@ describe("parseRoleForm", () => {
         model: "sonnet",
         budgetUsd: 5,
         prompt: "agents/docs.md",
-        lane: { include: ["docs/**", "README.md"], exclude: [] },
+        lane: "The docs.\nNot the code.",
         schedule: "10 * * * *",
         promptText: "line1\nline2\n",
       },
@@ -108,6 +104,11 @@ describe("parseRoleForm", () => {
     expect(r.errors).toHaveLength(4);
   });
 
+  it("requires an author's lane", () => {
+    const r = parseRoleForm(form({ ...base, lane: " \r\n " }));
+    expect(r).toEqual({ ok: false, errors: [expect.stringMatching(/^lane: required/)] });
+  });
+
   it("refuses prompt paths outside the repo", () => {
     for (const prompt of ["/etc/passwd", "../x.md", "agents/../../x.md", ""]) {
       expect(parseRoleForm(form({ ...base, prompt })).ok, prompt).toBe(false);
@@ -125,13 +126,11 @@ describe("applyRoleEdit", () => {
     expect(changed).toEqual(["    model: opus"]);
   });
 
-  it("keeps the quoting and flow style of lane entries it does not change", () => {
-    const out = applyRoleEdit(TEXT, edit({ lane: { include: ["server/**", "Cargo.lock", "docs/**"], exclude: ["server/auth/**"] } }), false);
-    expect(out).toContain(`include: ["server/**", Cargo.lock, docs/**]`);
-    const block = TEXT.replace(`include: ["server/**", Cargo.lock]`, `include:\n        - "server/**"\n        # the lockfile is shared\n        - Cargo.lock`);
-    const out2 = applyRoleEdit(block, edit({ lane: { include: ["server/**", "docs/**"], exclude: ["server/auth/**"] } }), false);
-    expect(out2).toContain(`        - "server/**"\n        - docs/**\n`);
-    expect(out2).not.toContain("Cargo.lock\n      #");
+  it("rewrites a lane in place, keeping its comment, and round-trips a multi-line one", () => {
+    const lane = "The HTTP server under server/.\nNot auth: that is security's.";
+    const out = applyRoleEdit(TEXT, edit({ lane }), false);
+    expect(out).toContain("    # auth is security's\n    lane: |-\n");
+    expect(parsed(out).roles.backend).toMatchObject({ lane });
   });
 
   it("is the identity when nothing changed", () => {
@@ -141,14 +140,13 @@ describe("applyRoleEdit", () => {
   it("edits the lane, budget, title and schedule", () => {
     const out = applyRoleEdit(
       TEXT,
-      edit({ lane: { include: ["server/**"], exclude: [] }, budgetUsd: 20, title: "backend-engineer", schedule: "5 * * * *" }),
+      edit({ lane: "The server.", budgetUsd: 20, title: "backend-engineer", schedule: "5 * * * *" }),
       false,
     );
     const c = parsed(out);
     const r = c.roles.backend!;
-    expect(r).toMatchObject({ budgetUsd: 20, title: "backend-engineer", lane: { include: ["server/**"], exclude: [] } });
+    expect(r).toMatchObject({ budgetUsd: 20, title: "backend-engineer", lane: "The server." });
     expect(c.schedule.backend).toBe("5 * * * *");
-    expect(out).not.toMatch(/exclude/);
   });
 
   it("removes optional keys and the schedule entry", () => {
@@ -166,12 +164,12 @@ describe("applyRoleEdit", () => {
       kind: "author",
       model: "sonnet",
       prompt: "agents/docs.md",
-      lane: { include: ["docs/**"], exclude: [] },
+      lane: "The docs.",
       schedule: "30 * * * *",
       promptText: "x",
     };
     const c = parsed(applyRoleEdit(TEXT, e, true));
-    expect(c.roles.docs).toEqual({ kind: "author", prompt: "agents/docs.md", model: "sonnet", lane: { include: ["docs/**"], exclude: [] } });
+    expect(c.roles.docs).toEqual({ kind: "author", prompt: "agents/docs.md", model: "sonnet", lane: "The docs." });
     expect(c.schedule.docs).toBe("30 * * * *");
   });
 
@@ -191,14 +189,12 @@ describe("describeRoleChanges", () => {
     const after = baseDoc();
     after.roles.backend.model = "claude-opus-5-5";
     after.roles.backend.budgetUsd = 3;
-    after.roles.backend.lane.include.push("docs/**");
-    after.roles.backend.lane.exclude = [];
+    after.roles.backend.lane = "The server, and the docs.";
     after.schedule = { backend: "0 * * * *" };
     expect(describeRoleChanges(cfg(), cfg(after), "backend")).toEqual([
       "model: claude-sonnet-5-5 → claude-opus-5-5",
       "budgetUsd: (none) → 3",
-      "lane include: + docs/**",
-      "lane exclude: - server/auth/**",
+      "lane rewritten",
       "schedule: (none) → 0 * * * *",
     ]);
   });

@@ -14,8 +14,8 @@
  * the PR only through the review around them.
  */
 import { roleLabelFor, type Config } from "./config.js";
-import { Lanes } from "./lanes.js";
-import { cycleCounts, parseMarker } from "./markers.js";
+import { Gates } from "./gates.js";
+import { cycleCounts, parseMarker, type Marker } from "./markers.js";
 import { hasPeerReview, peerRequests } from "./peers.js";
 import { fixFirst, lastMarker, planReview, type PrRef } from "./plan.js";
 import { agentRoleOf, loopState, type LoopState, type PrSnapshot } from "./status.js";
@@ -64,7 +64,7 @@ class Pass {
   readonly #state = new Map<string, LoopState>();
   /** Peer requests this pass has answered (`pr role at`), in case GitHub has not caught up with the answer. */
   readonly #peersDone = new Set<string>();
-  readonly lanes: Lanes;
+  readonly gates: Gates;
 
   constructor(
     readonly config: Config,
@@ -72,7 +72,7 @@ class Pass {
     snaps: readonly PrSnapshot[],
   ) {
     for (const s of snaps) this.#labels.set(key(refOf(s)), [...s.labels]);
-    this.lanes = new Lanes(config);
+    this.gates = new Gates(config);
   }
 
   state(pr: PrRef): LoopState {
@@ -166,14 +166,17 @@ class Pass {
     );
   }
 
-  /** Why an approved PR still needs a human: files outside its author's lane, or gates tripped. Empty if neither. */
-  gateReason(role: string, snap: PrSnapshot): string {
+  /**
+   * Why an approved PR still needs a human: the reviewer judged it outside its
+   * author's lane (`lane=out` on the approval), or it trips a gate. Empty if
+   * neither.
+   */
+  gateReason(role: string, snap: PrSnapshot, m: Marker): string {
     const files = snap.files.map((path) => ({ repo: snap.repo, path }));
     const reasons: string[] = [];
-    const stray = this.lanes.outOfLane(role, files).map((f) => f.path);
-    if (stray.length) reasons.push(`it changes files outside the ${this.title(role)} lane (${stray.join(", ")})`);
+    if (m.outOfLane) reasons.push(`the ${this.reviewer} judged it outside the ${this.title(role)} lane`);
     for (const g of this.config.gates) {
-      const hit = files.filter((f) => this.lanes.gatesFor(f).includes(g.name)).map((f) => f.path);
+      const hit = files.filter((f) => this.gates.gatesFor(f).includes(g.name)).map((f) => f.path);
       if (hit.length) reasons.push(`it touches ${g.name} (${hit.join(", ")})`);
     }
     return reasons.join("; ");
@@ -285,8 +288,7 @@ class Pass {
       round,
       restarts,
       head: snap.headSha,
-      outOfLane: this.lanes.outOfLane(role, files).map((f) => f.path),
-      gates: [...new Set(files.flatMap((f) => this.lanes.gatesFor(f)))],
+      gates: this.gates.tripped(files),
     });
     const after = await this.awaitMarker(pr, before);
     if (!after) {
@@ -326,7 +328,7 @@ class Pass {
           }
         }
       }
-      const why = this.gateReason(role, latest);
+      const why = this.gateReason(role, latest, m);
       if (why) await this.flagHuman(pr, why);
       else await this.setState(pr, L.approved);
       return true;

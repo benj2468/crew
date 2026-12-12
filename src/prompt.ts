@@ -8,7 +8,7 @@
  * author's titles ever reach a prompt; everything else is listed by number and
  * login alone.
  */
-import type { Config } from "./config.js";
+import { authors, type Config } from "./config.js";
 import { agentRoleOf } from "./status.js";
 import type { RunResult, Task } from "./task.js";
 import { isTrustedLogin } from "./trust.js";
@@ -53,6 +53,19 @@ const byRepoNumber = <T extends { repo: string; number: number }>(xs: readonly T
   [...xs].sort((a, b) => a.repo.localeCompare(b.repo) || a.number - b.number);
 
 const oneLine = (s: string): string => s.replace(/[\r\n]+/g, " ");
+
+/** `role`'s lane, its lines after the first indented by `indent`, or null if `role` is not an author. */
+function laneOf(config: Config, role: string, indent = "  "): string | null {
+  const r = config.roles[role];
+  return r?.kind === "author" ? r.lane.trim().replace(/\n/g, `\n${indent}`) : null;
+}
+
+/** Every author's lane but `except`'s, one entry each: title, the name `peers=` takes, then the lane. */
+function otherLanes(config: Config, except: string): string[] {
+  return authors(config)
+    .filter(([role]) => role !== except)
+    .map(([role]) => `  ${title(config, role)} (peers=${role}): ${laneOf(config, role, "    ")}`);
+}
 
 /** `#n` in a one-repo project, `name#n` otherwise. */
 function ref(config: Config, pr: { repo: string; number: number }): string {
@@ -142,7 +155,8 @@ function firstPart(config: Config, task: Task): string {
       const at = task.open >= limit ? " AT LIMIT: start nothing new." : "";
       return (
         `Mode: work\nOpen-PR limit: you have ${task.open} open of ${limit} allowed.${at}\n` +
-        `Your branch prefix: ${config.branchPrefix.replace("{role}", task.role)}`
+        `Your branch prefix: ${config.branchPrefix.replace("{role}", task.role)}\n` +
+        `Your lane: ${laneOf(config, task.role)}`
       );
     }
     case "respond":
@@ -159,12 +173,13 @@ function firstPart(config: Config, task: Task): string {
         `Mode: review ${modeRef(config, task.pr)} round=${task.round}/${config.limits.roundsPerCycle} ` +
         `restarts=${task.restarts}/${config.limits.restartsPerCycle}\n` +
         `Author: ${author}. Head commit to review: ${task.head}. Check it out with \`${checkout(config, task.pr)}\`.`;
-      if (task.outOfLane.length > 0) {
-        text +=
-          `\nFiles outside the ${author} lane (a human signs off on these regardless; judge whether each is ` +
-          `justified by an accepted design doc or the task):\n` +
-          task.outOfLane.map((f) => `  ${f}`).join("\n");
-      }
+      text +=
+        `\nThe ${author} lane: ${laneOf(config, task.author)}\n` +
+        `The team's other lanes:\n${otherLanes(config, task.author).join("\n")}\n` +
+        `Judge whether this PR stays in the ${author} lane. Where it changes what another lane owns, ask that role ` +
+        `for a peer review before you approve: add peers=<role>[,<role>...] to your marker, and you review again ` +
+        `with their input. If it leaves the ${author} lane, justified or not, add lane=out to your marker, after ` +
+        `any peers= and before any next=: a human signs off on an approval that carries it.`;
       if (task.gates.length > 0) {
         text += `\nThis PR trips the ${task.gates.join(", ")} gate: a human reviews it before merge.`;
         for (const name of task.gates) {
@@ -182,6 +197,7 @@ function firstPart(config: Config, task: Task): string {
         `Author: ${title(config, task.author)}. Head commit to review: ${task.head}. Check it out with \`${checkout(config, task.pr)}\`.`,
         `You are a peer here, not the reviewer: review this PR from your own lane's expertise. What does this change mean ` +
           `for the code and the invariants you own? Your review is input to the ${title(config, reviewer)}, who decides.`,
+        `Your lane: ${laneOf(config, task.role)}`,
         `Post exactly one PR comment, whose first line is exactly:`,
         `<!-- crew-peer-review role=${task.role} sha=${task.head} verdict=approve -->`,
         `with verdict=approve if nothing in your area concerns you, or verdict=concerns otherwise, then each concern, ` +

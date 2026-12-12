@@ -25,7 +25,6 @@ export type Task =
       round: number;
       restarts: number;
       head: string;
-      outOfLane: string[];
       gates: string[];
     }
   /** Another author role reviews a PR's head commit, read-only, as input to the reviewer. */

@@ -102,6 +102,10 @@ describe("reasonPhrases", () => {
         "it changes files outside the security-engineer lane (a.rs,b.rs,c.rs); it touches keys, credentials or the wire (k.rs)",
       ),
     ).toEqual(["it changes 3 files outside its lane", "it touches keys, credentials or the wire format"]);
+    expect(reasonPhrases("the principal-engineer judged it outside the ml-engineer lane; it touches keys (k.rs)")).toEqual([
+      "the reviewer judged it outside its lane",
+      "it touches keys (k.rs)",
+    ]);
     expect(reasonPhrases("it has had 3 review rounds")).toEqual(["it hit the cap of 3 review rounds"]);
     expect(reasonPhrases("the principal handed it to Ben after 3 rounds. Its latest review says what needs deciding")).toEqual([
       "the reviewer handed it to you to decide",

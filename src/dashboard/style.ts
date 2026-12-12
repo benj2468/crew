@@ -137,6 +137,7 @@ ul.problems li.error{color:var(--bad)}
 ul.plain{list-style:none;padding:0;margin:.2rem 0}
 ul.plain li{padding:.15rem 0}
 ul.paths{columns:2 20rem;padding-left:1.1rem;margin:.3rem 0;font-size:.92rem}
+.prose{white-space:pre-line;max-width:46rem}
 table{border-collapse:collapse;width:100%;font-size:.93rem;margin:.4rem 0}
 th,td{text-align:left;vertical-align:top;padding:.45rem .6rem .45rem 0;border-bottom:1px solid var(--rule)}
 th{font-weight:600;color:var(--muted);font-size:.82rem}

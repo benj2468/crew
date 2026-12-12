@@ -7,11 +7,10 @@
  */
 import type { Problem } from "../check.js";
 import type { Config } from "../config.js";
-import { Lanes } from "../lanes.js";
 import { isBlocking, openQuestions, type GhData, type LogRecord, type Question } from "./ghdata.js";
 import { cronInterval, describeCron, duration, modelName, nextRun, reasonPhrases, taskPhrase } from "./humanize.js";
 import type { Run, Session } from "./runs.js";
-import { agentToRole, outOfLaneFiles, prOwners, roleStats } from "./stats.js";
+import { agentToRole, outOfLanePrs, prOwners, roleStats } from "./stats.js";
 
 /** Everything the overview reads. `gh` is absent until GitHub has answered once. */
 export interface OverviewInput {
@@ -494,7 +493,6 @@ export interface Insight {
 }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
-const list = (xs: readonly string[]) => (xs.length <= 1 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
 
 /** "How is this agent doing, and what should I change?" for one role. */
 export function roleReport(input: OverviewInput, role: string): { summary: WeekSummary; insights: Insight[] } {
@@ -533,31 +531,15 @@ export function roleReport(input: OverviewInput, role: string): { summary: WeekS
   const insights: Insight[] = [];
   if (!st) return { summary, insights };
 
-  // Out of lane: which files, which directories, and whose lanes they are in.
-  const files = outOfLaneFiles(st.prSignals);
-  const flagged = new Set(files.flatMap((f) => f.prs));
-  if (flagged.size && (flagged.size >= 2 || flagged.size / Math.max(1, prs.size) >= 0.3)) {
-    const dirs = new Map<string, number>();
-    for (const f of files) {
-      const parts = f.path.split("/").slice(0, -1);
-      const dir = parts.slice(0, 2).join("/") || f.path;
-      dirs.set(dir, (dirs.get(dir) ?? 0) + 1);
-    }
-    const top = [...dirs].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, 2).map(([d]) => `\`${d}\``);
-    const lanes = new Lanes(config);
-    const owned = new Map<string, number>();
-    for (const f of files) {
-      for (const o of lanes.ownersOf({ repo: config.repos[0]!, path: f.path })) if (o !== role) owned.set(o, (owned.get(o) ?? 0) + 1);
-    }
-    const others = [...owned].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, 2).map(([o]) => o);
+  // Out of lane: the PRs the reviewer judged outside its lane.
+  const flagged = outOfLanePrs(st.prSignals);
+  if (flagged.length && (flagged.length >= 2 || flagged.length / Math.max(1, prs.size) >= 0.3)) {
     insights.push({
       kind: "out-of-lane",
-      text: `${flagged.size} of its ${plural(Math.max(prs.size, flagged.size), "PR")} this week reached outside its lane, mostly ${list(top)}.`,
-      advice: others.length
-        ? `Widen the lane, or tell it to hand that work to ${others.join(" or ")}.`
-        : "Widen the lane to cover them, or tell it to file an issue for that work instead.",
+      text: `The reviewer judged ${flagged.length} of its ${plural(Math.max(prs.size, flagged.length), "PR")} this week outside its lane.`,
+      advice: "Say more plainly in its lane what it owns and where the edges are, or tell it to file an issue for the owning role instead.",
       action: { label: "Edit lane", href: edit },
-      detail: files.map((f) => `${f.path} (${f.prs.map((n) => `#${n}`).join(", ")})`),
+      detail: flagged.map((n) => `#${n}`),
     });
   }
 
@@ -612,7 +594,7 @@ export function roleReport(input: OverviewInput, role: string): { summary: WeekS
 export interface ConfigNotes {
   errors: Problem[];
   warnings: Problem[];
-  /** e.g. `2 lanes and 1 gate name paths that don't exist yet`; absent when there are none. */
+  /** e.g. `2 gates name paths that don't exist yet`; absent when there are none. */
   note?: string;
 }
 
@@ -620,24 +602,12 @@ export interface ConfigNotes {
 export function configNotes(problems: readonly Problem[]): ConfigNotes {
   const errors = problems.filter((p) => p.level === "error");
   const warnings = problems.filter((p) => p.level === "warning");
-  const lanes = new Set<string>();
   const gates = new Set<string>();
-  let shared = false;
   for (const w of warnings) {
-    if (!/matches no file$/.test(w.message)) continue;
-    let m: RegExpExecArray | null;
-    if ((m = /^role (\S+): lane/.exec(w.message))) lanes.add(m[1]!);
-    else if ((m = /^gate (\S+): path/.exec(w.message))) gates.add(m[1]!);
-    else shared = true;
+    const m = /^gate (\S+): path .* matches no file$/.exec(w.message);
+    if (m) gates.add(m[1]!);
   }
-  const parts: string[] = [];
-  if (lanes.size) parts.push(plural(lanes.size, "lane"));
-  if (gates.size) parts.push(plural(gates.size, "gate"));
-  if (shared) parts.push("the shared list");
   const out: ConfigNotes = { errors, warnings };
-  if (parts.length) {
-    const one = parts.length === 1 && (lanes.size + gates.size === 1 || shared);
-    out.note = `${list(parts)} ${one ? "names" : "name"} paths that don't exist yet`;
-  }
+  if (gates.size) out.note = `${plural(gates.size, "gate")} ${gates.size === 1 ? "names" : "name"} paths that don't exist yet`;
   return out;
 }
