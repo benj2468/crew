@@ -31,6 +31,8 @@ export interface LoopPorts {
   editLabels(pr: PrRef, add: string[], remove: string[]): Promise<void>;
   /** Post a comment on a PR as the orchestrator. */
   comment(pr: PrRef, body: string): Promise<void>;
+  /** Close a PR, leaving its branch. Only the loop closes, and only on a reviewer's reject. */
+  close(pr: PrRef): Promise<void>;
   /** Run one agent session to completion. Null when it gave no readable result (or failed). */
   session(task: Task): Promise<RunResult | null>;
   /** Wait, so GitHub's reads can catch up with a session's writes. */
@@ -121,6 +123,34 @@ class Pass {
         `Remove \`${this.config.labels.needsHuman}\` to hand it back to the loop.` +
         this.cc,
     );
+  }
+
+  /**
+   * The reviewer rejected the PR: it should not exist. An agent's PR is
+   * closed, since polishing it for rounds first only spends budget on code
+   * that will not land. A human's own PR is never closed by the loop: the
+   * objection goes to that human instead.
+   */
+  async reject(pr: PrRef, author: string | null) {
+    if (author !== null && this.config.humans.includes(author)) {
+      await this.escalate(pr, `the ${this.reviewer} rejected it, but a human opened it, so a human decides. Its latest review says why`);
+      return;
+    }
+    this.ports.log(`#${pr.number} rejected by the ${this.reviewer}: closing`);
+    const have = this.#labels.get(key(pr)) ?? [];
+    const L = this.config.labels;
+    const remove = [L.needsReview, L.changes, L.approved, L.needsHuman].filter((l) => have.includes(l));
+    if (remove.length > 0) await this.ports.editLabels(pr, [], remove);
+    this.#labels.set(key(pr), have.filter((l) => !remove.includes(l)));
+    this.#state.set(key(pr), "untracked");
+    await this.ports.comment(
+      pr,
+      `${this.config.agentSignature} **orchestrator**: the ${this.reviewer} rejected this PR, so it is closed. ` +
+        `Its latest review says why. The branch is kept: reopen the PR to overrule the rejection, ` +
+        `and it re-enters the loop for a fresh review.` +
+        this.cc,
+    );
+    await this.ports.close(pr);
   }
 
   /** Approved, but a human must look before merging. */
@@ -264,6 +294,11 @@ class Pass {
       return true;
     }
     const m = lastMarker(this.config, after)!;
+
+    if (m.verdict === "reject") {
+      await this.reject(pr, after.author);
+      return true;
+    }
 
     if (m.peers.length > 0) {
       const { ran } = await this.runPeers(pr, role, after);

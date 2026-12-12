@@ -332,7 +332,8 @@ export function didPhrase(s: Session): string {
     case "updated":
       return `pushed changes to #${r.pr}`;
     case "reviewed":
-      return r.verdict === "approve" ? `approved #${r.pr}` : `asked for changes on #${r.pr}`;
+      if (r.verdict === "approve") return `approved #${r.pr}`;
+      return r.verdict === "reject" ? `rejected #${r.pr}` : `asked for changes on #${r.pr}`;
     case "noop":
       return "found nothing to do";
     case "blocked":
@@ -431,7 +432,7 @@ export function buildFeed(input: OverviewInput, since: Date): FeedItem[] {
     const r = s.result;
     let kind: FeedItem["kind"] | null = null;
     if (r.kind === "opened" || r.kind === "updated" || r.kind === "blocked") kind = r.kind;
-    else if (r.kind === "reviewed") kind = r.verdict === "approve" ? "approved" : "changes";
+    else if (r.kind === "reviewed") kind = r.verdict === "approve" ? "approved" : r.verdict === "reject" ? "closed" : "changes";
     if (!kind) continue;
     const text = kind === "blocked" ? `got blocked: ${oneLine(r.reason || "no reason given", 140)}` : withTitle(didPhrase(s), r.pr);
     const item: FeedItem = { at: s.endedAt, kind, text, href: r.pr !== undefined ? prUrl(config, r.pr) : sessionHref(x) };

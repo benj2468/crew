@@ -19,6 +19,7 @@ import {
   fetchBoard,
   fetchSnapshot,
   fetchSnapshots,
+  closePr,
   postComment,
   type GitHubAccess,
 } from "./github.js";
@@ -167,6 +168,10 @@ export class Run implements LoopPorts {
 
   comment(pr: PrRef, body: string) {
     return postComment(this.#access, pr, body);
+  }
+
+  close(pr: PrRef) {
+    return closePr(this.#access, pr);
   }
 
   sleep(ms: number) {

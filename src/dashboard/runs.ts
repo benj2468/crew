@@ -21,7 +21,7 @@ export interface SessionResult {
   /** The PR it opened, updated or reviewed. */
   pr?: number;
   /** For `reviewed`. */
-  verdict?: "approve" | "changes";
+  verdict?: "approve" | "changes" | "reject";
   /** For `blocked`: the text after the keyword. */
   reason?: string;
 }
@@ -107,7 +107,7 @@ export interface RunSource {
 /**
  * Parse the text after `←  <agent> exit=N api-equiv=$X ` (or a bare
  * `RESULT: …` line): `noop`, `opened #n`, `updated #n`,
- * `reviewed #n approve|changes`, `blocked <reason>`. Anything else, including
+ * `reviewed #n approve|changes|reject`, `blocked <reason>`. Anything else, including
  * `<no RESULT line>` and undefined, is `none`.
  */
 export function parseResult(line: string | undefined): SessionResult {
@@ -117,8 +117,8 @@ export function parseResult(line: string | undefined): SessionResult {
   let x: RegExpExecArray | null;
   if (r === "noop") return { kind: "noop" };
   if ((x = /^(opened|updated) #(\d+)\b/.exec(r))) return { kind: x[1] as "opened" | "updated", pr: Number(x[2]) };
-  if ((x = /^reviewed #(\d+) (approve|changes)\b/.exec(r))) {
-    return { kind: "reviewed", pr: Number(x[1]), verdict: x[2] as "approve" | "changes" };
+  if ((x = /^reviewed #(\d+) (approve|changes|reject)\b/.exec(r))) {
+    return { kind: "reviewed", pr: Number(x[1]), verdict: x[2] as "approve" | "changes" | "reject" };
   }
   if ((x = /^blocked\b\s*(.*)$/.exec(r))) return { kind: "blocked", reason: x[1]! };
   return { kind: "none" };

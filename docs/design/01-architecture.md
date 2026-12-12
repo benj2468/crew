@@ -98,7 +98,7 @@ review and a human merge. (wayfinder: `AGENT_REF`, `git archive` of
 machine-readable marker line at the top of each review:
 
 ```
-<!-- crew-review verdict=approve|changes sha=<head> notes=N peers=a,b next=restart|human -->
+<!-- crew-review verdict=approve|changes|reject sha=<head> notes=N peers=a,b next=restart|human -->
 ```
 
 Peer reviews (see "Communication") add two more, read the same way:
@@ -116,6 +116,15 @@ PR states: `crew::needs-review → crew::changes → crew::approved`, plus
 `crew::needs-human` as the off switch. Removing `needs-human` hands the PR back
 and starts a new cycle. The orchestrator owns every label; agents own only
 content.
+
+`verdict=reject` is the reviewer's "this should not exist": not a bug in the
+code but a PR that is unnecessary, or not worth what it costs to keep. The
+orchestrator closes an agent's PR on it at once, on any round, rather than
+spending rounds polishing code that will not land, and cc's the humans. The
+branch stays, so a human overrules a rejection by reopening the PR, which
+re-enters the loop untracked. A human's own PR is never closed by the loop: a
+reject on it escalates instead. Agents still cannot close anything themselves;
+the close is the orchestrator acting on a marker, like every other transition.
 
 Markers stay as the format so wayfinder's in-flight PRs migrate in place
 (`agent-review` is accepted as an alias of `crew-review`).
