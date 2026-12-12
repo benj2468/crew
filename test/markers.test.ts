@@ -46,6 +46,15 @@ describe("parseMarker", () => {
     }
   });
 
+  it("reads a reject verdict", () => {
+    expect(parseMarker("<!-- crew-review verdict=reject sha=abc -->\nnot needed", TAGS)).toEqual({
+      verdict: "reject",
+      sha: "abc",
+      notes: 0,
+      peers: [],
+    });
+  });
+
   it("reads wayfinder's next=ben as next=human", () => {
     expect(parseMarker("<!-- agent-review verdict=changes sha=f00 next=ben -->", TAGS)?.next).toBe("human");
   });
