@@ -236,7 +236,6 @@ export class Run implements LoopPorts {
       policy: {
         config,
         role,
-        repo: config.repos[0]!,
         worktree: wt,
         tmpDirs: [...new Set([tmpdir(), "/tmp"])],
         secretPaths: [

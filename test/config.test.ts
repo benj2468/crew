@@ -2,7 +2,6 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { stringify } from "yaml";
 import { authors, branchPrefixFor, parseConfig, parsePathspec, promptFiles, roleLabelFor } from "../src/config.js";
-import { Lanes } from "../src/lanes.js";
 import { baseDoc, cfg } from "./fixtures.js";
 
 function errorsOf(doc: Record<string, any>): string[] {
@@ -21,7 +20,7 @@ describe("parseConfig", () => {
     expect(c.labels.role).toBe("crew::{role}");
     expect(c.markerTags).toEqual(["crew-review"]);
     expect(c.limits).toEqual({ wipPerRole: 2, roundsPerCycle: 3, restartsPerCycle: 1, runTimeout: "90m" });
-    expect(c.roles.security).toMatchObject({ kind: "author", lane: { exclude: [] } });
+    expect(c.roles.security).toMatchObject({ kind: "author", lane: "Authentication and key handling: server/auth/." });
   });
 
   it("reports YAML syntax errors instead of throwing", () => {
@@ -31,8 +30,20 @@ describe("parseConfig", () => {
 
   it("reports schema errors with their path", () => {
     const doc = baseDoc();
-    doc.roles.backend.lane.include = [];
-    expect(errorsOf(doc).join("\n")).toMatch(/roles\.backend\.lane\.include/);
+    doc.roles.backend.lane = "  ";
+    expect(errorsOf(doc).join("\n")).toMatch(/roles\.backend\.lane: a lane cannot be empty/);
+  });
+
+  it("says a lane is prose when given the old path lists", () => {
+    const doc = baseDoc();
+    doc.roles.backend.lane = { include: ["server/**"] };
+    expect(errorsOf(doc).join("\n")).toMatch(/roles\.backend\.lane: a lane is a description of what the role owns, in prose/);
+  });
+
+  it("trims a lane", () => {
+    const doc = baseDoc();
+    doc.roles.backend.lane = "The server.\n";
+    expect(cfg(doc).roles.backend).toMatchObject({ lane: "The server." });
   });
 
   it("requires the role label to name the role", () => {
@@ -61,15 +72,10 @@ describe("parseConfig", () => {
     expect(errorsOf(doc).join("\n")).toMatch(/schedule.*principal/);
   });
 
-  it("rejects pathspecs naming an undeclared repo, wherever they appear", () => {
+  it("rejects a gate pathspec naming an undeclared repo", () => {
     const doc = baseDoc();
-    doc.roles.backend.lane.include.push("other:lib/**");
-    doc.shared.push("nope:x");
     doc.gates[0].paths.push("ghost:y");
-    const errs = errorsOf(doc).join("\n");
-    expect(errs).toMatch(/other/);
-    expect(errs).toMatch(/nope/);
-    expect(errs).toMatch(/ghost/);
+    expect(errorsOf(doc).join("\n")).toMatch(/gates\.0\.paths\.1: .*ghost/);
   });
 
   it("requires {role} in branchPrefix", () => {
@@ -146,8 +152,6 @@ describe("roleLabelFor", () => {
 describe("examples/wayfinder/crew.yaml", () => {
   const r = parseConfig(readFileSync(new URL("../examples/wayfinder/crew.yaml", import.meta.url), "utf8"));
   const c = r.ok ? r.config : null;
-  const lanes = c && new Lanes(c);
-  const at = (path: string) => ({ repo: "benj2468/wayfinder", path });
 
   it("parses", () => {
     expect(r.ok ? [] : r.errors).toEqual([]);
@@ -155,10 +159,13 @@ describe("examples/wayfinder/crew.yaml", () => {
 
   it("gives the HIL rig and its tests to the hil-engineer, not to firmware", () => {
     expect(c!.roles.hil).toMatchObject({ kind: "author", title: "hil-engineer", prompt: "scripts/agents/hil-engineer.md", model: "opus", budgetUsd: 15 });
-    for (const path of ["libs/wayfinder-hil/src/lib.rs", "nix/machines/hil-rig/default.nix", "example.hil.toml", "scripts/hil-rig-secrets.sh"]) {
-      expect(lanes!.ownersOf(at(path))).toEqual(["hil"]);
+    const lane = c!.roles.hil!.kind === "author" ? c!.roles.hil!.lane : "";
+    for (const path of ["libs/wayfinder-hil", "nix/machines/hil-rig", "example.hil.toml", "scripts/hil-rig-secrets.sh"]) {
+      expect(lane).toContain(path);
     }
-    expect(lanes!.inLane("hil", at(".github/workflows/hil.yml"))).toBe(false);
+    expect(lane).toMatch(/Not the rig's CI workflow under \.github\//);
+    const firmware = c!.roles.firmware!.kind === "author" ? c!.roles.firmware!.lane : "";
+    expect(firmware).toMatch(/Not the HIL rig, which is the hil-engineer's/);
     expect(c!.schedule.hil).toBe("30 * * * *");
   });
 });

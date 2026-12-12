@@ -10,6 +10,7 @@ describe("parseMarker", () => {
       sha: "abc123",
       notes: 2,
       peers: [],
+      outOfLane: false,
       next: "restart",
     });
   });
@@ -20,6 +21,7 @@ describe("parseMarker", () => {
       sha: "f00",
       notes: 0,
       peers: [],
+      outOfLane: false,
     });
   });
 
@@ -29,9 +31,30 @@ describe("parseMarker", () => {
       sha: "abc",
       notes: 1,
       peers: ["hil", "security"],
+      outOfLane: false,
       next: "human",
     });
     expect(parseMarker("<!-- crew-review verdict=changes sha=abc peers=hil -->", TAGS)?.peers).toEqual(["hil"]);
+  });
+
+  it("reads the reviewer's lane judgement, between peers and next", () => {
+    expect(parseMarker("<!-- crew-review verdict=approve sha=abc peers=hil lane=out next=human -->", TAGS)).toEqual({
+      verdict: "approve",
+      sha: "abc",
+      notes: 0,
+      peers: ["hil"],
+      outOfLane: true,
+      next: "human",
+    });
+    expect(parseMarker("<!-- crew-review verdict=approve sha=abc lane=out -->", TAGS)?.outOfLane).toBe(true);
+    expect(parseMarker("<!-- crew-review verdict=approve sha=abc lane=in -->", TAGS)?.outOfLane).toBe(false);
+    for (const line of [
+      "<!-- crew-review verdict=approve sha=abc lane=maybe -->",
+      "<!-- crew-review verdict=approve sha=abc lane=out peers=hil -->",
+      "<!-- crew-review verdict=approve sha=abc next=human lane=out -->",
+    ]) {
+      expect(parseMarker(line, TAGS)).toBeNull();
+    }
   });
 
   it("rejects a malformed peers list, or one out of place", () => {
@@ -52,6 +75,7 @@ describe("parseMarker", () => {
       sha: "abc",
       notes: 0,
       peers: [],
+      outOfLane: false,
     });
   });
 

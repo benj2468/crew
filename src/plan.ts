@@ -9,7 +9,7 @@
  * (adoption, re-queueing, escalation) are carried forward within the pass.
  */
 import { authors, roleLabelFor, type Config } from "./config.js";
-import { Lanes } from "./lanes.js";
+import { Gates } from "./gates.js";
 import { cycleCounts, parseMarker } from "./markers.js";
 import { peerRequests } from "./peers.js";
 import { agentRoleOf, loopState, type LoopState, type PrSnapshot } from "./status.js";
@@ -41,8 +41,6 @@ export type PlanStep =
       /** Restarts used in the current cycle. */
       restarts: number;
       head: string;
-      /** Changed files outside the author's lane, for the reviewer to judge. */
-      outOfLane: string[];
       /** Gates the PR's files trip: a human signs off after approval. */
       gates: string[];
     }
@@ -128,7 +126,7 @@ export function planReview(config: Config, snaps: readonly PrSnapshot[]): PlanSt
     }
   }
 
-  const lanes = new Lanes(config);
+  const gates = new Gates(config);
   const { roundsPerCycle } = config.limits;
   for (const p of fixFirst(prs, (p) => p.snap)) {
     if (p.state === "needs-review") {
@@ -150,8 +148,7 @@ export function planReview(config: Config, snaps: readonly PrSnapshot[]): PlanSt
         round,
         restarts,
         head: p.snap.headSha,
-        outOfLane: lanes.outOfLane(p.role, files).map((f) => f.path),
-        gates: [...new Set(files.flatMap((f) => lanes.gatesFor(f)))],
+        gates: gates.tripped(files),
       });
     } else if (p.state === "changes") {
       steps.push({ kind: "respond", pr: p.ref, author: p.role });
@@ -219,7 +216,6 @@ export function formatPlan(config: Config, steps: readonly PlanStep[]): string {
           let line =
             `${ref(s.pr)} review by ${title(reviewer[0])}: ${title(s.author)}'s PR, round ${s.round}/${roundsPerCycle}, ` +
             `restarts ${s.restarts}/${restartsPerCycle}, head ${s.head.slice(0, 7)}`;
-          if (s.outOfLane.length) line += `; out of lane: ${s.outOfLane.join(", ")}`;
           if (s.gates.length) line += `; gates: ${s.gates.join(", ")}`;
           return line;
         }

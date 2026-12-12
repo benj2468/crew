@@ -109,11 +109,9 @@ describe("planReview", () => {
     expect(steps.map((s) => ("pr" in s ? s.pr.number : 0))).toEqual([9, 2, 5]);
   });
 
-  it("tells the reviewer which files are out of lane and which gates trip", () => {
+  it("tells the reviewer which gates trip", () => {
     const steps = planReview(c, [pr({ files: ["server/a.rs", "server/auth/key.rs", "README.md"] })]);
-    expect(steps).toEqual([
-      expect.objectContaining({ kind: "review", outOfLane: ["server/auth/key.rs", "README.md"], gates: ["keys"] }),
-    ]);
+    expect(steps).toEqual([expect.objectContaining({ kind: "review", gates: ["keys"] })]);
   });
 });
 
@@ -200,13 +198,13 @@ describe("formatPlan", () => {
   it("says what would happen, one line per step", () => {
     const out = formatPlan(c, [
       { kind: "adopt", pr: { repo: "acme/app", number: 1 }, role: "backend", label: "crew::backend" },
-      { kind: "review", pr: { repo: "acme/app", number: 1 }, author: "backend", round: 1, restarts: 0, head: "beef01", outOfLane: ["README.md"], gates: [] },
+      { kind: "review", pr: { repo: "acme/app", number: 1 }, author: "backend", round: 1, restarts: 0, head: "beef01", gates: [] },
       { kind: "idle", role: "backend", open: 2 },
     ]);
     const lines = out.split("\n");
     expect(lines).toHaveLength(3);
     expect(lines[0]).toMatch(/^#1 adopt/);
-    expect(lines[1]).toMatch(/^#1 review by principal.*round 1\/3.*README\.md/);
+    expect(lines[1]).toBe("#1 review by principal: backend's PR, round 1/3, restarts 0/1, head beef01");
     expect(lines[2]).toMatch(/backend.*WIP limit/);
   });
 

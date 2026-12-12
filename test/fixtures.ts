@@ -12,17 +12,16 @@ export function baseDoc(): Record<string, any> {
         kind: "author",
         prompt: "agents/backend.md",
         model: "claude-sonnet-5-5",
-        lane: { include: ["server/**", "Cargo.lock"], exclude: ["server/auth/**"] },
+        lane: "The HTTP server under server/, except its auth module, which is security's.",
       },
       security: {
         kind: "author",
         prompt: "agents/security.md",
         model: "claude-sonnet-5-5",
-        lane: { include: ["server/auth/**", "Cargo.lock"] },
+        lane: "Authentication and key handling: server/auth/.",
       },
       principal: { kind: "reviewer", prompt: "agents/principal.md", model: "claude-opus-5-5" },
     },
-    shared: ["Cargo.lock"],
     gates: [{ name: "keys", paths: ["server/auth/**"] }],
   };
 }
