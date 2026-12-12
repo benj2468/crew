@@ -5,11 +5,11 @@ Status: Proposed (2026-11-28)
 ## Why
 
 crew's state is spread over four places: `crew.yaml` and the role prompts on
-the control repo's default branch, the project's file tree (what the lanes
+the control repo's default branch, the project's file tree (what the gates
 actually cover), GitHub (PR labels and review markers) and the run logs on the
 host. A manager improving a team has to hold all four in their head: "the
 firmware agent keeps getting `changes` verdicts; what does its prompt say;
-does its lane even include the crate it keeps editing?" The dashboard puts
+does its lane even say it owns the crate it keeps editing?" The dashboard puts
 them on one screen, and turns an improvement into a pull request a human
 merges.
 
@@ -103,7 +103,7 @@ in the control repo as a new file, with a warning, because that is where
 | `/roles/<name>` | How this agent is doing and what to change, then its log entry, open PRs, sessions (folded), the full effective prompt (each part folded) and config (folded). |
 | `/prs` | The PR pipeline, grouped by what it waits on, in words ("Waiting for you", "Changes requested"). |
 | `/runs`, `/runs/<date>/<run>`, `/runs/<date>/<run>/<session>` | Runs, one run's sessions and decisions in words, a session's transcript. Cost per day is folded. |
-| `/lanes` | Lane ownership over the tree at the ref. |
+| `/lanes` | Each author's lane, as the reviewer reads it, and the files each gate covers at the ref. |
 | `/config` | Models, budgets, schedules (in words, cron on the side), limits, gates, and `crew check`'s notes. |
 | `/roles/<name>/edit`, `/roles/new` | The editor. **Preview** validates; **Propose** records the PR. |
 | `/proposals` | The proposals recorded since the server started (linked from the footer). |
@@ -112,7 +112,7 @@ Presentation rules: human words over internal tokens ("Waiting for your
 review", not `needs-human`; "every hour at :20", not `20 * * * *`; "Sonnet",
 not `sonnet`); relative times with the absolute time on hover; orchestrator
 reasons as short phrases with the full text folded; `crew check`'s
-missing-path warnings as one quiet note ("2 lanes and 1 gate name paths that
+missing-path warnings as one quiet note ("2 gates name paths that
 don't exist yet") rather than a box at the top. One accent colour means
 "needs you"; red means something broke. Agents' log entries are set in a
 serif, so their voice reads apart from the dashboard's.
@@ -166,11 +166,12 @@ edit, the preview computes:
 3. `checkProject` on the new config, reported as problems *introduced* and
    *resolved* relative to the current config (a new prompt file counts as
    existing, since the PR adds it);
-4. the lane change: files the role gains and loses, and overlaps it creates;
-5. the would-be PR: branch, base, title, body and a unified diff per file.
+4. the would-be PR: branch, base, title, body and a unified diff per file.
+   A lane is prose, so a lane change shows as `lane rewritten` and its
+   wording in the config's diff.
 
-The PR body says what changed field by field, the lane impact, the check
-delta, and that a human made the change through the dashboard.
+The PR body says what changed field by field, the check delta, and that a
+human made the change through the dashboard.
 
 ## Run logs: an interface, with a wayfinder adapter
 
@@ -214,11 +215,12 @@ Per role, over the runs on disk and the open PRs:
 - sessions with a non-zero exit, or with no `RESULT:` line; a session with
   no end line at all (still running, or the orchestrator was killed) is
   listed apart as *unfinished* and not counted against the role;
-- **the files it keeps touching outside its lane**, tallied across PRs from
-  the loop's "flagged for a human" reasons. On wayfinder this is the sharpest
-  signal there is: the security role's PRs repeatedly reach into
-  `wayfinder-driver-core` and `libs/wayfinder/src/lib.rs`, which says either
-  the lane is drawn too tight or the prompt lets it wander;
+- **the PRs the reviewer judged outside its lane**, from the loop's
+  "flagged for a human" reasons (older runs' "files outside the lane" reasons
+  count too). On wayfinder this is the sharpest signal there is: the security
+  role's PRs repeatedly reached into `wayfinder-driver-core` and
+  `libs/wayfinder/src/lib.rs`, which says either the lane says too little or
+  the prompt lets it wander;
 - cost per day.
 
 The team page's *signals* count is blocked + failed + `changes` verdicts +
@@ -276,6 +278,5 @@ step or a large tree for what is a handful of routes.
   PR attribution in stats assumes one repo.
 - **Proposals are kept in memory**, lost on restart. They are a preview of a
   PR, not state; the real record will be the PR itself.
-- Fetching the ref from the dashboard; starting/stopping runs; a live lane
-  preview while typing; Claude-proposed prompt edits; crew's own run-log
+- Fetching the ref from the dashboard; starting/stopping runs; Claude-proposed prompt edits; crew's own run-log
   adapter; authentication beyond "whoever can reach 127.0.0.1".
