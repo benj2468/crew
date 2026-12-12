@@ -10,6 +10,7 @@ describe("parseResult", () => {
     expect(parseResult("RESULT: opened #162")).toEqual({ kind: "opened", pr: 162 });
     expect(parseResult("RESULT: updated #12")).toEqual({ kind: "updated", pr: 12 });
     expect(parseResult("RESULT: reviewed #156 approve")).toEqual({ kind: "reviewed", pr: 156, verdict: "approve" });
+    expect(parseResult("RESULT: reviewed #156 reject")).toEqual({ kind: "reviewed", pr: 156, verdict: "reject" });
     expect(parseResult("RESULT: reviewed #9 changes")).toEqual({ kind: "reviewed", pr: 9, verdict: "changes" });
     expect(parseResult("RESULT: blocked needs a board to test on")).toEqual({ kind: "blocked", reason: "needs a board to test on" });
   });

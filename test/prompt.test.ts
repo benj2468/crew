@@ -166,6 +166,7 @@ describe("parseResult", () => {
     expect(parseResult("did things\nRESULT: opened #12")).toEqual({ kind: "opened", pr: 12 });
     expect(parseResult("RESULT: noop\nmore\nRESULT: updated #3\n")).toEqual({ kind: "updated", pr: 3 });
     expect(parseResult("RESULT: reviewed #3 approve")).toEqual({ kind: "reviewed", pr: 3, verdict: "approve" });
+    expect(parseResult("RESULT: reviewed #3 reject")).toEqual({ kind: "reviewed", pr: 3, verdict: "reject" });
     expect(parseResult("RESULT: blocked cargo cannot fetch crates")).toEqual({ kind: "blocked", reason: "cargo cannot fetch crates" });
     expect(parseResult("RESULT: noop")).toEqual({ kind: "noop" });
   });

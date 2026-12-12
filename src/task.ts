@@ -41,5 +41,5 @@ export type RunResult =
   | { kind: "noop" }
   | { kind: "opened"; pr: number }
   | { kind: "updated"; pr: number }
-  | { kind: "reviewed"; pr: number; verdict?: "approve" | "changes" }
+  | { kind: "reviewed"; pr: number; verdict?: "approve" | "changes" | "reject" }
   | { kind: "blocked"; reason: string };

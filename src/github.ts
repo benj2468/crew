@@ -323,6 +323,13 @@ export async function editPrLabels(access: GitHubAccess, pr: { repo: string; num
   }
 }
 
+/** Close a PR, leaving its head branch in place so a human can reopen it. */
+export async function closePr(access: GitHubAccess, pr: { repo: string; number: number }): Promise<void> {
+  const octokit = access.forRepo(pr.repo);
+  const [owner, name] = pr.repo.split("/") as [string, string];
+  await octokit.rest.pulls.update({ owner, repo: name, pull_number: pr.number, state: "closed" });
+}
+
 /** Post a comment on a PR or issue. */
 export async function postComment(access: GitHubAccess, pr: { repo: string; number: number }, body: string): Promise<void> {
   const octokit = access.forRepo(pr.repo);

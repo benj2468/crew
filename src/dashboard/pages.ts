@@ -98,7 +98,8 @@ ${lane.exclude.length ? html`<h3>Except</h3><ul class="plain">${lane.exclude.map
 
 function verdict(m: Marker | null): string {
   if (!m) return "not reviewed yet";
-  return `${m.verdict === "approve" ? "approved" : "changes asked"} at ${m.sha.slice(0, 7)}${m.notes ? `, ${m.notes} note${m.notes === 1 ? "" : "s"}` : ""}`;
+  const said = { approve: "approved", changes: "changes asked", reject: "rejected" }[m.verdict];
+  return `${said} at ${m.sha.slice(0, 7)}${m.notes ? `, ${m.notes} note${m.notes === 1 ? "" : "s"}` : ""}`;
 }
 
 const STATE_HELP: Record<LoopState, string> = {

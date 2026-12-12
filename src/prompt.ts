@@ -228,7 +228,7 @@ export function sessionSystemPrompt(parts: string[]): string {
 
 /**
  * Read a session's final text for its `RESULT:` line (the last one wins).
- * Forms: `noop`, `opened #n`, `updated #n`, `reviewed #n [approve|changes]`,
+ * Forms: `noop`, `opened #n`, `updated #n`, `reviewed #n [approve|changes|reject]`,
  * `blocked <reason>`. Anything else, or no line, is null: the result is
  * advisory, so an unreadable one is simply ignored.
  */
@@ -243,8 +243,8 @@ export function parseResult(text: string): RunResult | null {
   if (body === "noop") return { kind: "noop" };
   let m = /^(opened|updated) #(\d+)$/.exec(body);
   if (m) return { kind: m[1] as "opened" | "updated", pr: Number(m[2]) };
-  m = /^reviewed #(\d+)(?: (approve|changes))?$/.exec(body);
-  if (m) return m[2] ? { kind: "reviewed", pr: Number(m[1]), verdict: m[2] as "approve" | "changes" } : { kind: "reviewed", pr: Number(m[1]) };
+  m = /^reviewed #(\d+)(?: (approve|changes|reject))?$/.exec(body);
+  if (m) return m[2] ? { kind: "reviewed", pr: Number(m[1]), verdict: m[2] as "approve" | "changes" | "reject" } : { kind: "reviewed", pr: Number(m[1]) };
   m = /^blocked (.+)$/.exec(body);
   if (m) return { kind: "blocked", reason: m[1]! };
   return null;

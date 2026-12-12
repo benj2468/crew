@@ -15,6 +15,7 @@ const L = c.labels;
 class FakeGitHub implements LoopPorts {
   prs = new Map<number, PrSnapshot>();
   comments: { pr: number; body: string }[] = [];
+  closed: number[] = [];
   tasks: Task[] = [];
   logs: string[] = [];
   sleeps = 0;
@@ -82,6 +83,9 @@ class FakeGitHub implements LoopPorts {
   async comment(pr: PrRef, body: string) {
     this.comments.push({ pr: pr.number, body });
   }
+  async close(pr: PrRef) {
+    this.closed.push(pr.number);
+  }
   async session(task: Task) {
     this.tasks.push(task);
     const next = this.#script.shift();
@@ -103,6 +107,10 @@ const approve = (n = 1, extra = "") => (_t: Task, gh: FakeGitHub) => {
 const changes = (n = 1, extra = "") => (_t: Task, gh: FakeGitHub) => {
   gh.review(n, `verdict=changes sha=${gh.prs.get(n)!.headSha}${extra}`);
   return { kind: "reviewed", pr: n, verdict: "changes" } as RunResult;
+};
+const reject = (n = 1, extra = "") => (_t: Task, gh: FakeGitHub) => {
+  gh.review(n, `verdict=reject sha=${gh.prs.get(n)!.headSha}${extra}`);
+  return { kind: "reviewed", pr: n, verdict: "reject" } as RunResult;
 };
 const pushes = (n: number, sha: string) => (_t: Task, gh: FakeGitHub) => {
   gh.push(n, sha);
@@ -219,6 +227,35 @@ describe("runReview", () => {
     expect(modes(gh)).toEqual(["review"]);
     expect(gh.labelsOf(1)).toEqual(["crew::backend", "crew::needs-human"]);
     expect(gh.comments[0]!.body).toMatch(/handed it to a human on round 1/);
+  });
+
+  it("closes an agent's PR the reviewer rejects, on any round, and tells the human why", async () => {
+    // "This should not exist" is the reviewer's call to make, not a question
+    // to queue for a human: the PR closes, and a human can reopen it.
+    const gh = new FakeGitHub([{}]).script(reject());
+    await runReview(c, gh);
+    expect(modes(gh)).toEqual(["review"]);
+    expect(gh.closed).toEqual([1]);
+    expect(gh.labelsOf(1)).toEqual(["crew::backend"]);
+    expect(gh.comments).toHaveLength(1);
+    expect(gh.comments[0]!.body).toMatch(/principal-engineer rejected this PR/);
+    expect(gh.comments[0]!.body).toMatch(/reopen/);
+    expect(gh.comments[0]!.body).toContain("cc @alice");
+  });
+
+  it("closes a rejected PR without running the peers it names", async () => {
+    const gh = new FakeGitHub([{}]).script(reject(1, " peers=security"));
+    await runReview(c, gh);
+    expect(modes(gh)).toEqual(["review"]);
+    expect(gh.closed).toEqual([1]);
+  });
+
+  it("never closes a human's own PR: a reject hands it to that human instead", async () => {
+    const gh = new FakeGitHub([{ author: "alice" }]).script(reject());
+    await runReview(c, gh);
+    expect(gh.closed).toEqual([]);
+    expect(gh.labelsOf(1)).toEqual(["crew::backend", "crew::needs-human"]);
+    expect(gh.comments[0]!.body).toMatch(/rejected it, but a human opened it/);
   });
 
   it("hands the PR to a human when the last round still wants changes", async () => {
