@@ -102,33 +102,17 @@ function emptyStats(role: string): RoleStats {
   };
 }
 
-/** A file outside the role's lane, and the PRs that were flagged for it. */
-export interface OutOfLaneFile {
-  path: string;
-  /** Distinct PR numbers, ascending. */
-  prs: number[];
-}
+/** A `flagged` reason clause saying the PR left its lane: the reviewer's judgement, or (in older runs) a file list. */
+export const OUT_OF_LANE = /\bjudged it outside the \S+ lane\b|\boutside the \S+ lane \(/;
 
 /**
- * The files a role's PRs were flagged for touching outside its lane, read
- * from the `flagged` signals' reasons (`… outside the <agent> lane (a,b) …`).
- * Most-flagged first, then by path. A file that keeps showing up here is a
- * lane the config draws too tight, or a prompt that lets the role wander.
+ * The role's PRs sent to a human for leaving its lane, from the `flagged`
+ * signals' reasons, distinct and ascending. A role that keeps showing up here
+ * has a lane that says too little, or a prompt that lets it wander.
  */
-export function outOfLaneFiles(signals: readonly PrSignal[]): OutOfLaneFile[] {
-  const prs = new Map<string, Set<number>>();
-  for (const s of signals) {
-    if (s.kind !== "flagged") continue;
-    const m = /outside the \S+ lane \(([^)]*)\)/.exec(s.reason);
-    if (!m) continue;
-    for (const path of m[1]!.split(",").map((x) => x.trim()).filter(Boolean)) {
-      if (!prs.has(path)) prs.set(path, new Set());
-      prs.get(path)!.add(s.pr);
-    }
-  }
-  return [...prs]
-    .map(([path, set]) => ({ path, prs: [...set].sort((a, b) => a - b) }))
-    .sort((a, b) => b.prs.length - a.prs.length || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+export function outOfLanePrs(signals: readonly PrSignal[]): number[] {
+  const prs = new Set(signals.filter((s) => s.kind === "flagged" && OUT_OF_LANE.test(s.reason)).map((s) => s.pr));
+  return [...prs].sort((a, b) => a - b);
 }
 
 /**

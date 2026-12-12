@@ -62,8 +62,6 @@ export interface BodyInput {
   isNew: boolean;
   /** Field-level changes, from `describeRoleChanges`. */
   changes: readonly string[];
-  /** Files the role's lane gains and loses (display paths), and how many it owns after. */
-  lane?: { gained: readonly string[]; lost: readonly string[]; after: number };
   /** `crew check` messages the change introduces and resolves. */
   introduced: readonly string[];
   resolved: readonly string[];
@@ -72,10 +70,10 @@ export interface BodyInput {
 }
 
 /**
- * The PR description: a summary, the field changes, the lane impact (at most
- * 20 paths listed per direction, then a count), the `crew check` delta, the
- * files, any warnings, and a line saying a human made the change through the
- * dashboard and that it takes effect only once merged to the default branch.
+ * The PR description: a summary, the field changes (at most 20 listed, then a
+ * count), the `crew check` delta, the files, any warnings, and a line saying
+ * a human made the change through the dashboard and that it takes effect only
+ * once merged to the default branch.
  */
 export function prBody(input: BodyInput): string {
   const MAX = 20;
@@ -89,12 +87,6 @@ export function prBody(input: BodyInput): string {
   out.push("## Summary", "");
   out.push(input.isNew ? `Adds the \`${input.role}\` role.` : `Updates the \`${input.role}\` role.`, "");
   if (input.changes.length) out.push("## Changes", "", list(input.changes), "");
-  if (input.lane) {
-    const { gained, lost, after } = input.lane;
-    out.push("## Lane impact", "", `The lane owns ${after} file(s) after this change: +${gained.length}, -${lost.length}.`, "");
-    if (gained.length) out.push("Gains:", "", list(gained, code), "");
-    if (lost.length) out.push("Loses:", "", list(lost, code), "");
-  }
   out.push("## crew check", "");
   if (!input.introduced.length && !input.resolved.length) out.push("No change in `crew check` findings.", "");
   if (input.introduced.length) out.push("Introduces:", "", list(input.introduced), "");

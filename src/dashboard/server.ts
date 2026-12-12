@@ -16,7 +16,7 @@ import { parseRoleForm, roleEditFrom, type RoleEdit } from "./edit.js";
 import type { GhData } from "./ghdata.js";
 import { homePage, rolePage } from "./home.js";
 import { raw, type SafeHtml } from "./html.js";
-import { ownershipView } from "./lanesview.js";
+import { lanesView } from "./lanesview.js";
 import { agentCards, buildAttention, buildFeed, configNotes, roleReport, type DiskSpace, type OverviewInput } from "./overview.js";
 
 /**
@@ -82,7 +82,7 @@ const HOME_REFRESH_S = 60;
 const WEEK_MS = 7 * 86_400_000;
 
 type Loaded =
-  | { ok: true; info: RefInfo; snap: ProjectSnapshot; problems: Problem[]; owned: Map<string, number> }
+  | { ok: true; info: RefInfo; snap: ProjectSnapshot; problems: Problem[] }
   | { ok: false; info: RefInfo; errors: string[] };
 
 class HttpError extends Error {
@@ -135,8 +135,7 @@ export function createDashboard(opts: DashboardOptions): Server {
     const unchecked = config.repos.slice(1);
     const snap: ProjectSnapshot = { repo: config.repos[0]!, base: info.branch, configText, config, configPath, files, unchecked, readFile };
     const problems = checkProject(config, { files, unchecked, fileExists: (p) => readFile(p) !== null });
-    const owned = new Map(ownershipView(config, files).lanes.map((l) => [l.role, l.files.length]));
-    return { ok: true, info, snap, problems, owned };
+    return { ok: true, info, snap, problems };
   };
 
   /**
@@ -262,9 +261,9 @@ export function createDashboard(opts: DashboardOptions): Server {
       return page("Home", "/", body, state, { refresh: HOME_REFRESH_S, cookie: v.setCookie });
     }
     if (path === "/config" && method === "GET") {
-      return page("Config", "/config", configPage({ config, notes: configNotes(l.problems), owned: l.owned }));
+      return page("Config", "/config", configPage({ config, notes: configNotes(l.problems) }));
     }
-    if (path === "/lanes" && method === "GET") return page("Lanes", "/lanes", lanesPage(config, ownershipView(config, snap.files)));
+    if (path === "/lanes" && method === "GET") return page("Lanes", "/lanes", lanesPage(config, lanesView(config, snap.files)));
     if (path === "/prs" && method === "GET") {
       const state = await ghState(config, key, url.searchParams.get("refresh") === "1");
       return page("Pull requests", "/prs", prsPage(config, state, now), state);
@@ -372,8 +371,8 @@ function blankEdit(config: Config): RoleEdit {
     kind: "author",
     model: "sonnet",
     prompt: dir ? `${dir}/<name>.md` : "<name>.md",
-    lane: { include: [], exclude: [] },
-    promptText: "# Role: <name>\n\n## Lane\n\n## Rules\n",
+    lane: "",
+    promptText: "# Role: <name>\n\n## Rules\n",
   };
 }
 
@@ -386,7 +385,7 @@ function looseEdit(form: URLSearchParams): RoleEdit {
     model: get("model"),
     prompt: get("prompt"),
     promptText: get("promptText").replace(/\r\n?/g, "\n"),
-    lane: { include: get("include").split(/\r?\n/).filter(Boolean), exclude: get("exclude").split(/\r?\n/).filter(Boolean) },
+    lane: get("lane").replace(/\r\n?/g, "\n"),
   };
   if (get("title")) e.title = get("title");
   if (get("schedule")) e.schedule = get("schedule");

@@ -46,19 +46,17 @@ describe("prBody", () => {
   const body = prBody({
     role: "backend",
     isNew: false,
-    changes: ["model: sonnet → opus"],
-    lane: { gained: ["docs/a.md"], lost: Array.from({ length: 25 }, (_, i) => `server/f${i}.rs`), after: 12 },
-    introduced: ["warning: role backend: lane include \"x/**\" matches no file"],
+    changes: ["model: sonnet → opus", ...Array.from({ length: 24 }, (_, i) => `change ${i}`)],
+    introduced: ["warning: gate keys: path \"x/**\" matches no file"],
     resolved: [],
     files: ["crew.yaml", "agents/backend.md"],
     warnings: ["the config was read from outside the control repo"],
   });
 
-  it("carries the field changes, lane impact, check delta, files and warnings", () => {
+  it("carries the field changes, check delta, files and warnings", () => {
     expect(body).toContain("model: sonnet → opus");
-    expect(body).toContain("docs/a.md");
-    expect(body).toContain("server/f19.rs");
-    expect(body).not.toContain("server/f20.rs");
+    expect(body).toContain("change 18");
+    expect(body).not.toContain("change 19");
     expect(body).toMatch(/and 5 more/);
     expect(body).toContain("matches no file");
     expect(body).toContain("agents/backend.md");

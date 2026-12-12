@@ -12,8 +12,7 @@ roles:
     kind: author
     prompt: agents/backend.md
     model: sonnet
-    lane:
-      include: ["server/**"]
+    lane: The HTTP server, server/.
   principal:
     kind: reviewer
     prompt: agents/principal.md
@@ -47,9 +46,9 @@ describe("previewEdit", () => {
   });
 
   it("fails with parse errors from the new config", () => {
-    const r = previewEdit(snap(), backend({ lane: { include: [], exclude: [] } }), false, NOW);
+    const r = previewEdit(snap(), backend({ budgetUsd: -1 }), false, NOW);
     expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.errors.join()).toMatch(/lane\.include/);
+    if (!r.ok) expect(r.errors.join()).toMatch(/budgetUsd/);
   });
 
   it("fails when the edit cannot be applied", () => {
@@ -58,10 +57,9 @@ describe("previewEdit", () => {
   });
 
   it("previews a lane change with its PR", () => {
-    const r = previewEdit(snap(), backend({ lane: { include: ["server/**", "docs/**"], exclude: [] } }), false, NOW);
+    const r = previewEdit(snap(), backend({ lane: "The HTTP server, server/, and its docs." }), false, NOW);
     if (!r.ok) throw new Error(r.errors.join());
-    expect(r.lane).toMatchObject({ gained: [p("docs/x.md")], lost: [], before: 2, after: 3 });
-    expect(r.changes).toEqual(["lane include: + docs/**"]);
+    expect(r.changes).toEqual(["lane rewritten"]);
     expect(r.blocking).toBe(false);
     expect(r.proposal).toMatchObject({
       repo: "acme/app",
@@ -71,7 +69,8 @@ describe("previewEdit", () => {
       warnings: [],
     });
     expect(r.proposal.files.map((f) => [f.path, f.kind])).toEqual([["crew.yaml", "update"]]);
-    expect(r.proposal.body).toContain("docs/x.md");
+    expect(r.proposal.body).toContain("lane rewritten");
+    expect(r.proposal.files[0]!.after).toContain("lane: The HTTP server, server/, and its docs.");
   });
 
   it("proposes a prompt-only change as one file", () => {
@@ -91,28 +90,15 @@ describe("previewEdit", () => {
       ["agents/missing.md", "create"],
     ]);
 
-    const overlap = previewEdit(
-      snap({
-        configText: TEXT.replace("  principal:", '  web:\n    kind: author\n    prompt: agents/backend.md\n    model: m\n    lane:\n      include: ["docs/**"]\n  principal:'),
-      }),
-      { ...backend(), lane: { include: ["server/**", "docs/**"], exclude: [] } },
-      false,
-      NOW,
-    );
-    if (!overlap.ok) throw new Error(overlap.errors.join());
-    expect(overlap.introduced.map((x) => x.level)).toEqual(["error"]);
-    expect(overlap.introduced[0]!.message).toMatch(/docs\/x\.md.*more than one lane/);
-    expect(overlap.blocking).toBe(true);
-    expect(overlap.lane!.newOverlaps).toHaveLength(1);
   });
 
   it("reports resolved problems", () => {
-    const r = previewEdit(snap(), backend({ lane: { include: ["server/**", "nothing/**"], exclude: [] } }), false, NOW);
-    if (!r.ok) throw new Error(r.errors.join());
-    expect(r.introduced.map((x) => x.message)).toEqual([expect.stringMatching(/nothing\/\*\*.*matches no file/)]);
-    const fixed = previewEdit(snap({ configText: r.newConfigText, config: r.newConfig }), backend(), false, NOW);
+    const broken = previewEdit(snap(), backend({ prompt: "agents/gone.md", promptText: "# backend\n" }), false, NOW);
+    if (!broken.ok) throw new Error(broken.errors.join());
+    // Judged against a project where the new prompt is missing, the old one's return resolves the error.
+    const fixed = previewEdit(snap({ configText: broken.newConfigText, config: broken.newConfig }), backend(), false, NOW);
     if (!fixed.ok) throw new Error(fixed.errors.join());
-    expect(fixed.resolved.map((x) => x.message)).toEqual([expect.stringMatching(/nothing\/\*\*/)]);
+    expect(fixed.resolved.map((x) => x.message)).toEqual([expect.stringMatching(/agents\/gone\.md does not exist/)]);
   });
 
   it("adds a new role with its prompt", () => {
@@ -121,7 +107,7 @@ describe("previewEdit", () => {
       kind: "author",
       model: "sonnet",
       prompt: "agents/docs.md",
-      lane: { include: ["docs/**"], exclude: [] },
+      lane: "The docs.",
       promptText: "# docs\n",
     };
     const r = previewEdit(snap(), e, true, NOW);
@@ -132,7 +118,6 @@ describe("previewEdit", () => {
       ["crew.yaml", "update"],
       ["agents/docs.md", "create"],
     ]);
-    expect(r.lane).toMatchObject({ before: 0, after: 1 });
   });
 
   it("in dev mode, creates .crew/crew.yaml and warns", () => {

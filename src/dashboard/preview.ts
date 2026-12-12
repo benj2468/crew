@@ -5,10 +5,9 @@
  * config the edit would produce, and reports the check as a delta against the
  * current config so the manager sees what *this* change breaks or fixes.
  */
-import { checkProject, showPath, type Problem, type ProjectView } from "../check.js";
+import { checkProject, type Problem, type ProjectView } from "../check.js";
 import { parseConfig, type Config, type RepoPath } from "../config.js";
 import { applyRoleEdit, describeRoleChanges, type RoleEdit } from "./edit.js";
-import { previewLane, type LanePreview } from "./lanesview.js";
 import { prBody, prTitle, proposalBranch, type BodyInput, type FileChange, type Proposal } from "./proposal.js";
 
 /** The control repo as of its default branch: what an edit is judged against. */
@@ -48,8 +47,6 @@ export type EditPreview =
       /** `crew check` problems the edit adds and removes. */
       introduced: Problem[];
       resolved: Problem[];
-      /** For author roles. */
-      lane?: LanePreview;
       proposal: Proposal;
       /** True when the edit introduces a check error: the UI refuses to propose it. */
       blocking: boolean;
@@ -90,7 +87,6 @@ export function previewEdit(snap: ProjectSnapshot, edit: RoleEdit, isNew: boolea
   const resolved = before.filter((x) => !afterKeys.has(key(x)));
   const blocking = introduced.some((x) => x.level === "error");
 
-  const lane = edit.kind === "author" ? previewLane(snap.config, newConfig, edit.name, snap.files) : undefined;
   const changes = describeRoleChanges(snap.config, newConfig, edit.name);
   if (!isNew && promptChanged) changes.push(`prompt ${edit.prompt} ${currentPrompt === null ? "created" : "edited"}`);
 
@@ -124,10 +120,6 @@ export function previewEdit(snap: ProjectSnapshot, edit: RoleEdit, isNew: boolea
     files: files.map((f) => f.path),
     warnings,
   };
-  if (lane) {
-    const shown = (ps: readonly RepoPath[]) => ps.map((p) => showPath(newConfig, p));
-    bodyInput.lane = { gained: shown(lane.gained), lost: shown(lane.lost), after: lane.after };
-  }
   const proposal: Proposal = {
     repo: snap.repo,
     base: snap.base,
@@ -140,7 +132,5 @@ export function previewEdit(snap: ProjectSnapshot, edit: RoleEdit, isNew: boolea
     createdAt: now.toISOString(),
   };
 
-  const out: EditPreview = { ok: true, newConfigText: text, newConfig, changes, introduced, resolved, proposal, blocking };
-  if (lane) out.lane = lane;
-  return out;
+  return { ok: true, newConfigText: text, newConfig, changes, introduced, resolved, proposal, blocking };
 }

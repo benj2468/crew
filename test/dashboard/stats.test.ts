@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Run, Session } from "../../src/dashboard/runs.js";
-import { agentToRole, outOfLaneFiles, prOwners, roleStats } from "../../src/dashboard/stats.js";
+import { agentToRole, outOfLanePrs, prOwners, roleStats } from "../../src/dashboard/stats.js";
 import type { PrStatus } from "../../src/status.js";
 import { baseDoc, cfg } from "../fixtures.js";
 
@@ -101,21 +101,17 @@ describe("roleStats", () => {
     expect(stats.get("principal")!.prSignals).toEqual([]);
   });
 
-  it("tallies the out-of-lane files its PRs were flagged for", () => {
+  it("lists the PRs it was flagged for leaving its lane, the reviewer's judgement or an older run's file list", () => {
     const sig = (pr: number, reason: string) => ({ runId: "r", at: "2026-11-28T10:00:00-08:00", pr, kind: "flagged" as const, reason });
     expect(
-      outOfLaneFiles([
-        sig(1, "it changes files outside the security-engineer lane (libs/a.rs,libs/b.rs); it touches keys, credentials or the wire (libs/k.rs)"),
-        sig(2, "it changes files outside the security-engineer lane (libs/a.rs)"),
-        sig(2, "it changes files outside the security-engineer lane (libs/a.rs,libs/c.rs)"),
+      outOfLanePrs([
+        sig(4, "the principal-engineer judged it outside the security-engineer lane; it touches keys, credentials or the wire (libs/k.rs)"),
+        sig(1, "it changes files outside the security-engineer lane (libs/a.rs,libs/b.rs)"),
+        sig(4, "the principal-engineer judged it outside the security-engineer lane"),
         sig(3, "it touches keys, credentials or the wire (libs/k.rs)"),
-        { ...sig(4, ""), kind: "changes" as const },
+        { ...sig(2, "the principal-engineer judged it outside the security-engineer lane"), kind: "changes" as const },
       ]),
-    ).toEqual([
-      { path: "libs/a.rs", prs: [1, 2] },
-      { path: "libs/b.rs", prs: [1] },
-      { path: "libs/c.rs", prs: [2] },
-    ]);
+    ).toEqual([1, 4]);
   });
 
   it("ignores runs before since", () => {

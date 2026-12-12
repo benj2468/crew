@@ -12,7 +12,7 @@ function teamCfg() {
   doc.roles.backend.title = "backend-engineer";
   doc.roles.security.title = "security-engineer";
   doc.roles.principal.title = "principal-engineer";
-  doc.roles.web = { kind: "author", title: "web-engineer", prompt: "agents/web.md", model: "sonnet", lane: { include: ["docs/**"] } };
+  doc.roles.web = { kind: "author", title: "web-engineer", prompt: "agents/web.md", model: "sonnet", lane: "The docs site." };
   doc.schedule = { backend: "0 * * * *", security: "20 * * * *", web: "50 * * * *" };
   return cfg(doc);
 }
@@ -44,7 +44,7 @@ const RUNS: Run[] = [
       s("backend-engineer", "Mode: respond 5", T("19:12"), T("19:15"), { kind: "updated", pr: 5 }),
       s("principal-engineer", "Mode: review 5 round=2/3", T("19:15"), T("19:16"), { kind: "reviewed", pr: 5, verdict: "approve" }, 2),
     ],
-    [{ at: T("19:17"), kind: "flagged", pr: 5, text: "it changes files outside the backend-engineer lane (server/auth/k.rs,docs/x.md)" }],
+    [{ at: T("19:17"), kind: "flagged", pr: 5, text: "the principal-engineer judged it outside the backend-engineer lane" }],
   ),
   run("2026-11-28/120000-work-security", T("12:00"), [
     { ...s("security-engineer", "Mode: work", T("12:00"), T("13:30"), { kind: "none" }), exit: 124 },
@@ -120,7 +120,7 @@ describe("buildAttention", () => {
     const gh = { ...GH, posts: [] };
     const signoff = buildAttention(input({ gh })).find((i) => i.pr === 5)!;
     expect(signoff.kind).toBe("sign-off");
-    expect(signoff.why).toBe("it changes 2 files outside its lane");
+    expect(signoff.why).toBe("the reviewer judged it outside its lane");
   });
 
   it("flags spend well above a role's usual level", () => {
@@ -229,7 +229,7 @@ describe("buildFeed", () => {
     expect(feed.map((f) => f.kind)).toEqual(["blocked", "flagged", "approved", "updated", "changes", "opened", "merged"]);
     expect(feed.find((f) => f.kind === "opened")).toMatchObject({ role: "backend", text: "opened #5: feat: thing" });
     expect(feed.find((f) => f.kind === "merged")).toMatchObject({ text: "#4 merged: fix: old" });
-    expect(feed.find((f) => f.kind === "flagged")!.text).toBe("sent #5 to you: it changes 2 files outside its lane");
+    expect(feed.find((f) => f.kind === "flagged")!.text).toBe("sent #5 to you: the reviewer judged it outside its lane");
   });
 });
 
@@ -243,11 +243,10 @@ describe("roleReport", () => {
   it("turns struggle signals into insights with an action", () => {
     expect(r.insights.map((i) => i.kind)).toEqual(["out-of-lane", "changes"]);
     const lane = r.insights[0]!;
-    expect(lane.text).toMatch(/1 of its 1 PR/);
-    expect(lane.text).toMatch(/docs/);
-    expect(lane.advice).toMatch(/hand that work to (security|web)/);
+    expect(lane.text).toBe("The reviewer judged 1 of its 1 PR this week outside its lane.");
+    expect(lane.advice).toMatch(/what it owns and where the edges are/);
     expect(lane.action).toEqual({ label: "Edit lane", href: "/roles/backend/edit" });
-    expect(lane.detail).toEqual(["docs/x.md (#5)", "server/auth/k.rs (#5)"]);
+    expect(lane.detail).toEqual(["#5"]);
   });
 
   it("has nothing to say about a quiet role", () => {
@@ -258,16 +257,17 @@ describe("roleReport", () => {
 describe("configNotes", () => {
   it("keeps errors and folds missing-path warnings into one quiet note", () => {
     const problems: Problem[] = [
-      { level: "warning", message: 'role security: lane include "libs/linksec/**" matches no file' },
-      { level: "warning", message: 'role firmware: lane include "libs/fwupdate/**" matches no file' },
       { level: "warning", message: 'gate keys: path "libs/linksec/**" matches no file' },
-      { level: "error", message: "x is in more than one lane (a, b)" },
+      { level: "warning", message: 'gate keys: path "libs/tls/**" matches no file' },
+      { level: "warning", message: 'gate wire: path "libs/protos/**" matches no file' },
+      { level: "error", message: "role x: prompt x.md does not exist" },
     ];
     expect(configNotes(problems)).toEqual({
       errors: [problems[3]],
-      note: "2 lanes and 1 gate name paths that don't exist yet",
+      note: "2 gates name paths that don't exist yet",
       warnings: problems.slice(0, 3),
     });
+    expect(configNotes(problems.slice(0, 1)).note).toBe("1 gate names paths that don't exist yet");
     expect(configNotes([])).toEqual({ errors: [], warnings: [] });
   });
 });
