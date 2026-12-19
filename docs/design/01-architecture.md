@@ -320,9 +320,9 @@ crew check           validate crew.yaml (prompts exist? gates match files?)
 crew dry-run <cmd>   print every decision and GitHub write, do none
 ```
 
-Scheduling stays outside crew (systemd timers, cron) at first; crew prints the
-unit files for its `schedule:` block. GitHub auth is the App's private key,
-passed with systemd `LoadCredential=`.
+`crew service` runs the `schedule:` block itself, for every project a host
+lists, each run in its own transient user unit (design 03). GitHub auth is the
+App's private key, passed with systemd `LoadCredential=`.
 
 ### Backends
 
