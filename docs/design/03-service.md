@@ -22,11 +22,21 @@ config and prompts already did (design 01, "Config").
 # service.yaml
 projects:
   - repo: benj2468/wayfinder             # the control repo; nothing else is required
-    checkout: ~/sources/wayfinder         # default: <stateDir>/repo, cloned on first start
     stateDir: ~/.local/state/wayfinder-agents
-    worktrees: ~/sources/wt-agent-{role}
     unitPrefix: wayfinder-agents-
 ```
+
+The service owns its copy of each repo: a clone in `<stateDir>/repo`, with
+each role's worktree added to that clone under `<stateDir>/worktrees/<role>`.
+It is never pointed at an operator's checkout. Under the timers it was, and
+the agents' worktrees hung off it, so every branch an agent had checked out
+was locked there and the operator could not check it out.
+
+The worktrees persist between runs, though each session starts from a reset,
+cleaned tree. What persists is their build caches. A fresh checkout per run
+was considered and rejected: wayfinder's shared Rust `target` alone is 19 GB,
+so every hourly run would start with a cold build, paid for in session time
+and budget.
 
 Every `pollSeconds` (30) the service:
 
@@ -64,11 +74,12 @@ timers.
 - crew.yaml's `schedule:` is now what runs, so `parseConfig` rejects an
   expression `nextRun` cannot read.
 - Times are the host's local zone, as cron's are.
-- The Nix module's `authors` and `schedule` are gone; an old config fails
-  with a pointer to crew.yaml. The host lists `repo`s and, optionally, paths.
+- The Nix module's `authors`, `schedule` and `checkout` are gone; an old
+  config fails with a pointer to what replaced each. The host lists `repo`s
+  and, optionally, where their state lives.
 - A leftover unit file with a run's name (the old timers' services) blocks
   that run; the service says which file.
-- Cloning a missing checkout uses gh's credential helper, so a private
-  control repo needs a `gh` login on the host, or an existing checkout.
+- The clone uses gh's credential helper, so a private control repo needs a
+  `gh` login on the host. It is retried at every fetch until it succeeds.
 - M4 (event triggers) has a home now: a webhook handler in the service would
   replace poke's polling without a second process.
