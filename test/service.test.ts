@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dueKeys, jobEnv, jobFor, parseServiceConfig, transientUnitArgv, type ServiceProject } from "../src/service.js";
+import { describeSchedule, dueKeys, jobEnv, jobFor, parseServiceConfig, transientUnitArgv, type ServiceProject } from "../src/service.js";
 import { baseDoc, cfg } from "./fixtures.js";
 
 const HOME = "/home/alice";
@@ -203,5 +203,23 @@ describe("jobEnv", () => {
       XDG_RUNTIME_DIR: "/run/user/1000",
       NIX_LD: "/ld",
     });
+  });
+});
+
+describe("describeSchedule", () => {
+  it("lists each key's next run and what it does, soonest first", () => {
+    const doc = baseDoc();
+    doc.schedule = { backend: "20 * * * *", sweep: "30 23 * * *", poke: "*/3 * * * *" };
+    const p = parsed("projects:\n  - repo: acme/app\n").projects[0]!;
+    expect(describeSchedule(p, cfg(doc), at(8, 19))).toEqual([
+      "  08:20  backend  work backend  (crew-app-backend)",
+      "  08:21  poke     poke: start a role's unit when a human is waiting on it",
+      "  23:30  sweep    sweep  (crew-app-sweep)",
+    ]);
+  });
+
+  it("says when nothing is scheduled", () => {
+    const p = parsed("projects:\n  - repo: acme/app\n").projects[0]!;
+    expect(describeSchedule(p, cfg(), at(8, 19))).toEqual(["  nothing scheduled: crew.yaml has no schedule:"]);
   });
 });
