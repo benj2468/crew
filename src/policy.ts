@@ -171,7 +171,12 @@ function checkBash(ctx: PolicyContext, input: Record<string, unknown>): string |
  * schema surprise cannot become a hole.
  */
 export function checkToolCall(ctx: PolicyContext, toolName: string, input: unknown): string | null {
-  const guarded = ["Edit", "Write", "NotebookEdit", "Read", "Grep", "Glob", "Bash"].includes(toolName);
+  // A session is one prompt: background work finishes after its turn has
+  // ended and starts a turn no one answers, where every call is refused.
+  if (typeof input === "object" && input !== null && (input as Record<string, unknown>).run_in_background === true) {
+    return `${toolName} in the background is not allowed: a session ends with its turn, so run it in the foreground (with a long \`timeout\` if it needs one) and wait for it.`;
+  }
+  const guarded =["Edit", "Write", "NotebookEdit", "Read", "Grep", "Glob", "Bash"].includes(toolName);
   if (!guarded) return null;
   if (typeof input !== "object" || input === null || Array.isArray(input)) return `${toolName} input is malformed, so it cannot be checked.`;
   const i = input as Record<string, unknown>;

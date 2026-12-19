@@ -83,6 +83,11 @@ export interface SessionIdentity {
   /** Commit identity (the App's bot account). */
   git?: { name: string; email: string };
   buildJobs?: number;
+  /**
+   * The longest a foreground Bash call may run (`BASH_MAX_TIMEOUT_MS`): the
+   * session's own timeout, since background calls are refused.
+   */
+  bashTimeoutMs?: number;
 }
 
 /**
@@ -125,6 +130,7 @@ export function sessionEnv(base: Readonly<Record<string, string | undefined>>, i
     env.GIT_AUTHOR_EMAIL = env.GIT_COMMITTER_EMAIL = id.git.email;
   }
   if (id.buildJobs !== undefined) env.CARGO_BUILD_JOBS = String(id.buildJobs);
+  if (id.bashTimeoutMs !== undefined) env.BASH_MAX_TIMEOUT_MS = String(id.bashTimeoutMs);
   return env;
 }
 
