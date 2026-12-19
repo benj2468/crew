@@ -20,7 +20,11 @@ export interface ServiceProject {
   name: string;
   /** The control repo, `owner/name`. */
   repo: string;
-  /** Its checkout. Cloned there on first start when missing. */
+  /**
+   * The service's own clone of the control repo, `<stateDir>/repo`, cloned
+   * on first start. The roles' worktrees are added to it, never to anyone's
+   * own checkout, so no branch an agent has out is locked in theirs.
+   */
   checkout: string;
   /** Where config and prompts are read. Absent: the checkout's `origin/HEAD`. */
   ref?: string;
@@ -52,7 +56,8 @@ const name = z.string().regex(/^[a-z0-9][a-z0-9._-]*$/, "a lowercase name");
 const ProjectEntry = z.object({
   repo: z.string().regex(/^[^/\s]+\/[^/\s]+$/, "the control repo as owner/name"),
   name: name.optional(),
-  checkout: z.string().min(1).optional(),
+  // Gone: a checkout of the operator's had the agents' worktrees added to it.
+  checkout: z.never({ error: "gone: the service clones the repo into <stateDir>/repo and owns it, so remove checkout" }).optional(),
   ref: z.string().min(1).optional(),
   config: z
     .string()
@@ -104,7 +109,7 @@ export function parseServiceConfig(text: string, home: string): ServiceParseResu
     const p: ServiceProject = {
       name: n,
       repo: e.repo,
-      checkout: expand(e.checkout ?? join(stateDir, "repo"), home),
+      checkout: join(stateDir, "repo"),
       stateDir,
       worktrees: expand(e.worktrees ?? join(stateDir, "worktrees", "{role}"), home),
       unitPrefix: e.unitPrefix ?? `crew-${n}-`,
