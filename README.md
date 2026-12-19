@@ -19,6 +19,7 @@ npm run crew -- poke       --root <control-repo> [--unit-prefix <p>]  # start <p
 npm run crew -- app create [--name <n>]                               # create crew's GitHub App (once)
 npm run crew -- app check  --root <control-repo>                      # App installed everywhere, permissions exact
 npm run crew -- serve      --root <control-repo> [--port 4177]        # the dashboard, on 127.0.0.1 (design 02)
+npm run crew -- serve      --root <control-repo> --open-prs           # ...whose proposals (backlog board, role edits) open real PRs
 npm run crew -- service    [--config <service.yaml>] [--plan]         # run every listed project on its crew.yaml schedule (design 03)
 npm test
 ```

@@ -34,11 +34,14 @@ export interface Chrome {
   gh: GhState;
   /** Seconds between automatic reloads; absent for pages that must not reload (forms). */
   refreshSeconds?: number;
+  /** The page uses the window's full width (the backlog board). */
+  wide?: boolean;
 }
 
 const NAV: [string, string][] = [
   ["/", "Home"],
   ["/prs", "Pull requests"],
+  ["/beans", "Backlog"],
   ["/runs", "Runs"],
   ["/lanes", "Lanes"],
   ["/config", "Config"],
@@ -142,11 +145,11 @@ ${chrome.refreshSeconds ? html`<meta http-equiv="refresh" content="${chrome.refr
 <body><header class="top"><a class="brand" href="/">${chrome.project}<span> crew</span></a>
 <nav aria-label="Sections">${NAV.map(([href, label]) => html`<a href="${href}"${active === href ? html` aria-current="page"` : ""}>${label}</a>`)}</nav></header>
 ${chrome.externalConfig ? html`<p class="notice dev">Dev mode: the config is read from <code>${chrome.externalConfig}</code>, outside the control repo.</p>` : ""}
-<main>${body}</main>
+<main${chrome.wide ? html` class="wide"` : ""}>${body}</main>
 <footer class="foot"><p>Reading <code>${chrome.ref.ref}</code> at <code>${chrome.ref.sha.slice(0, 8)}</code>, committed ${when(chrome.ref.date, chrome.now)}.
 ${gh ? html`GitHub read ${when(gh.fetchedAt, chrome.now)}.` : ""}
 ${chrome.refreshSeconds ? html`This page reloads itself every minute.` : ""}
-<a href="/proposals">Proposed config changes</a></p></footer></body></html>
+<a href="/proposals">Proposals</a></p></footer></body></html>
 `;
 }
 

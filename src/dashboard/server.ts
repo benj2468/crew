@@ -3,10 +3,12 @@
  *
  * Every decision lives in the tested modules beside this one; this file
  * routes requests, loads the project at its ref, caches GitHub reads, and
- * applies the request checks. It binds 127.0.0.1 only, and it has no code
- * path that writes to the control repo or to GitHub: proposals go to a
- * {@link RecordingPrClient}.
+ * applies the request checks. It binds 127.0.0.1 only and never writes the
+ * control repo. Its one GitHub write is a proposal's pull request, and only
+ * when started with a {@link DashboardOptions.prClient}; otherwise proposals
+ * go to a {@link RecordingPrClient}.
  */
+import { randomInt } from "node:crypto";
 import { readFileSync, statfsSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { checkProject, type Problem } from "../check.js";
@@ -38,6 +40,7 @@ import {
   lanesPage,
   proposalPage,
   proposalsPage,
+  beansPage,
   prsPage,
   runPage,
   runsPage,
@@ -46,7 +49,9 @@ import {
 } from "./pages.js";
 import { previewEdit, type ProjectSnapshot } from "./preview.js";
 import { GitRef, type RefInfo } from "./project.js";
-import { RecordingPrClient, submitProposal } from "./proposal.js";
+import { BEAN_PRIORITIES, BEAN_STATUSES, BEAN_TYPES, beanOwners, beansProposal, beansSettings, listBeans, planBeanChanges } from "./beans.js";
+import { BOARD_JS } from "./boardjs.js";
+import { RecordingPrClient, submitProposal, type PrClient, type Proposal, type Submitted } from "./proposal.js";
 import type { RunSource } from "./runs.js";
 import { agentToRole, roleStats } from "./stats.js";
 import { STYLE } from "./style.js";
@@ -67,6 +72,11 @@ export interface DashboardOptions {
   runs: RunSource;
   /** Reads GitHub for the overview. Injected so the server never constructs credentials itself. */
   fetchGh: (config: Config, now: Date) => Promise<GhData>;
+  /**
+   * The client a proposal is sent through (`crew serve --open-prs`), which
+   * opens a real pull request. Absent, proposals are only recorded.
+   */
+  prClient?: () => PrClient;
   /** For request lines; never given bodies, headers or credentials. */
   log: (line: string) => void;
 }
@@ -80,6 +90,8 @@ export const GH_WAIT_MS = 6_000;
 /** The home page reloads itself this often, in seconds. */
 const HOME_REFRESH_S = 60;
 const WEEK_MS = 7 * 86_400_000;
+/** What a new bean's random id is made of, as beans makes them. */
+const ID_CHARS = "0123456789abcdefghijklmnopqrstuvwxyz";
 
 type Loaded =
   | { ok: true; info: RefInfo; snap: ProjectSnapshot; problems: Problem[] }
@@ -173,7 +185,10 @@ export function createDashboard(opts: DashboardOptions): Server {
     "x-content-type-options": "nosniff",
     "referrer-policy": "no-referrer",
     "x-frame-options": "DENY",
-    "content-security-policy": "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    // Scripts only from this server (the backlog board's), never inline: text an
+    // agent or a stranger wrote that slipped past escaping still cannot run.
+    "content-security-policy":
+      "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
   });
 
   const send = (res: ServerResponse, code: number, body: string, type = "text/html; charset=utf-8", extra: Record<string, string> = {}) => {
@@ -207,6 +222,7 @@ export function createDashboard(opts: DashboardOptions): Server {
     if (!hostCheck.ok) return send(res, 421, hostCheck.reason, "text/plain; charset=utf-8");
 
     if (path === "/static/style.css" && method === "GET") return send(res, 200, STYLE, "text/css; charset=utf-8");
+    if (path === "/static/board.js" && method === "GET") return send(res, 200, BOARD_JS, "text/javascript; charset=utf-8");
     if (method !== "GET" && method !== "POST") throw new HttpError(405, "method not allowed");
 
     let form: URLSearchParams | undefined;
@@ -218,15 +234,22 @@ export function createDashboard(opts: DashboardOptions): Server {
 
     const l = load();
     const now = new Date();
-    const chromeFor = (state: GhState, refresh?: number): Chrome => {
+    const chromeFor = (state: GhState, refresh?: number, wide?: boolean): Chrome => {
       const c: Chrome = { project: l.ok ? l.snap.config.project : "?", ref: l.info, csrf, now, gh: state };
       if (opts.externalConfig) c.externalConfig = opts.externalConfig;
       if (refresh) c.refreshSeconds = refresh;
+      if (wide) c.wide = true;
       return c;
     };
-    const page = (title: string, active: string, body: SafeHtml | string, state: GhState = {}, o: { code?: number; refresh?: number; cookie?: string } = {}) => {
+    const page = (
+      title: string,
+      active: string,
+      body: SafeHtml | string,
+      state: GhState = {},
+      o: { code?: number; refresh?: number; cookie?: string; wide?: boolean } = {},
+    ) => {
       const extra: Record<string, string> = o.cookie ? { "set-cookie": o.cookie } : {};
-      send(res, o.code ?? 200, layout(chromeFor(state, o.refresh), title, active, typeof body === "string" ? raw(body) : body).value, "text/html; charset=utf-8", extra);
+      send(res, o.code ?? 200, layout(chromeFor(state, o.refresh, o.wide), title, active, typeof body === "string" ? raw(body) : body).value, "text/html; charset=utf-8", extra);
     };
 
     if (!l.ok) return page("Config invalid", "", errorBody(`The config at ${l.info.ref} does not parse:`, l.errors), {}, { code: 500 });
@@ -292,6 +315,75 @@ export function createDashboard(opts: DashboardOptions): Server {
       if (text === null) throw new HttpError(404, "no such transcript, or it is too large to show");
       return page(`Transcript ${m[2]}`, "/runs", transcriptPage(m[1]!, m[2]!, parseTranscript(text)));
     }
+    /** Submit `proposal` (to GitHub with `--open-prs`, else to a recorder) and keep it. */
+    const submit = async (proposal: Proposal): Promise<RecordedProposal> => {
+      const client = opts.prClient?.() ?? new RecordingPrClient();
+      const sent = !(client instanceof RecordingPrClient);
+      let submitted: Submitted;
+      try {
+        submitted = await submitProposal(client, config, proposal);
+      } catch (e) {
+        throw new HttpError(502, `the pull request was not opened: ${e instanceof Error ? e.message : String(e)}`);
+      }
+      const r: RecordedProposal = { n: proposals.length + 1, proposal, calls: sent ? [] : (client as RecordingPrClient).calls, submitted, sent };
+      proposals.push(r);
+      if (sent) opts.log(`opened ${submitted.url}`);
+      return r;
+    };
+    /** {@link submit}, then send the browser to the proposal. */
+    const propose = async (proposal: Proposal): Promise<void> => {
+      const r = await submit(proposal);
+      res.writeHead(303, { location: `/proposals/${r.n}` }).end();
+    };
+    const json = (code: number, value: unknown) => send(res, code, JSON.stringify(value), "application/json; charset=utf-8");
+
+    const backlog = () => {
+      const settings = beansSettings(snap.readFile(".beans.yml"));
+      return { settings, beans: listBeans(snap.files.map((f) => f.path), snap.readFile, settings.dir) };
+    };
+    if (path === "/beans" && method === "GET") {
+      return page("Backlog", "/beans", beansPage({ dir: backlog().settings.dir, ref: l.info.ref, sends: opts.prClient !== undefined }), {}, { wide: true });
+    }
+    if (path === "/beans.json" && method === "GET") {
+      const { beans } = backlog();
+      const roles = Object.entries(config.roles).map(([name, r]) => ({
+        name,
+        title: r.title ?? name,
+        kind: r.kind,
+        beanTags: r.kind === "author" ? (r.beanTags ?? []) : [],
+      }));
+      return json(200, {
+        project: config.project,
+        ref: l.info.ref,
+        sha: l.info.sha,
+        csrf,
+        sends: opts.prClient !== undefined,
+        statuses: BEAN_STATUSES,
+        priorities: BEAN_PRIORITIES,
+        types: BEAN_TYPES,
+        roles,
+        beans: beans.map((b) => ({ ...b, owners: beanOwners(config, b) })),
+      });
+    }
+    if (path === "/beans/propose" && method === "POST") {
+      let edits: unknown;
+      try {
+        edits = JSON.parse(form!.get("changes") ?? "");
+      } catch {
+        return json(400, { ok: false, errors: ["the changes are not JSON"] });
+      }
+      const { settings, beans } = backlog();
+      const plan = planBeanChanges({ settings, beans, readFile: snap.readFile, edits, now, randomChar: () => ID_CHARS[randomInt(ID_CHARS.length)]! });
+      if (!plan.ok) return json(400, { ok: false, errors: plan.errors });
+      let r: RecordedProposal;
+      try {
+        r = await submit(beansProposal({ repo: snap.repo, base: snap.base, beans, planned: plan.beans, now }));
+      } catch (e) {
+        return json(e instanceof HttpError ? e.status : 500, { ok: false, errors: [e instanceof Error ? e.message : String(e)] });
+      }
+      return json(200, { ok: true, sent: r.sent, proposal: `/proposals/${r.n}`, url: r.submitted.url, number: r.submitted.number, title: r.proposal.title });
+    }
+
     if (path === "/proposals" && method === "GET") return page("Proposals", "", proposalsPage(proposals, now));
     if ((m = /^\/proposals\/(\d+)$/.exec(path)) && method === "GET") {
       const r = proposals[Number(m[1]) - 1];
@@ -315,11 +407,7 @@ export function createDashboard(opts: DashboardOptions): Server {
       if (name !== undefined && edit.name !== name) throw new HttpError(400, "the form names a different role");
       const preview = previewEdit(snap, edit, isNew, now);
       if (form!.get("action") === "propose" && preview.ok && !preview.blocking) {
-        const client = new RecordingPrClient();
-        const submitted = await submitProposal(client, config, preview.proposal);
-        proposals.push({ n: proposals.length + 1, proposal: preview.proposal, calls: client.calls, submitted });
-        res.writeHead(303, { location: `/proposals/${proposals.length}` }).end();
-        return;
+        return propose(preview.proposal);
       }
       return page(title, "", editorPage({ config, edit, isNew, csrf, preview }));
     }

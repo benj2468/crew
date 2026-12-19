@@ -284,23 +284,57 @@ function diffBlock(d: string): SafeHtml {
 export interface RecordedProposal {
   n: number;
   proposal: Proposal;
+  /** The calls a recording client saw; empty when the proposal was sent. */
   calls: RecordedCall[];
   submitted: Submitted;
+  /** Whether it went to GitHub (`crew serve --open-prs`), or was only recorded. */
+  sent: boolean;
 }
 
 /** `/proposals`: what has been proposed since the server started. */
 export function proposalsPage(list: readonly RecordedProposal[], now: Date): SafeHtml {
-  return html`<h1>Proposed config changes</h1><p class="lede">Recorded since this server started. None was sent to GitHub.</p>
+  return html`<h1>Proposals</h1><p class="lede">Changes proposed since this server started: config edits and backlog moves. Each is a pull request a human merges; one marked "recorded" was not sent to GitHub.</p>
 ${list.length ? html`<ul class="plain">${[...list].reverse().map(
-    (r) => html`<li><a href="/proposals/${r.n}">${r.proposal.title}</a> <span class="quiet">${when(r.proposal.createdAt, now)}, ${r.proposal.files.map((f) => f.path).join(", ")}</span></li>`,
-  )}</ul>` : html`<p>None yet. Open an agent, choose <b>Edit</b>, and propose a change.</p>`}`;
+    (r) => html`<li><a href="/proposals/${r.n}">${r.proposal.title}</a> <span class="quiet">${when(r.proposal.createdAt, now)}, ${r.proposal.files.map((f) => f.path).join(", ")}</span>
+${r.sent ? html`<a class="tag" href="${r.submitted.url}" rel="noreferrer">#${r.submitted.number}</a>` : html`<span class="tag quiet">recorded</span>`}</li>`,
+  )}</ul>` : html`<p>None yet. Move a bean on the <a href="/beans">backlog</a>, or open an agent, choose <b>Edit</b>, and propose a change.</p>`}`;
 }
 
-/** `/proposals/<n>`: one recorded proposal and the calls it would make. */
+/** `/proposals/<n>`: one proposal, and either the PR it opened or the calls it would make. */
 export function proposalPage(r: RecordedProposal): SafeHtml {
-  return html`<h1>${r.proposal.title}</h1><p class="notice">Recorded, not sent. A real client would make these GitHub calls, in order:</p>
-<ol>${r.calls.map((c) => html`<li><code>${c.op}</code> ${callText(c)}</li>`)}</ol>
+  const head = r.sent
+    ? html`<p class="notice">Opened <a href="${r.submitted.url}" rel="noreferrer">#${r.submitted.number}</a> on GitHub, commit <code>${r.submitted.commit.slice(0, 8)}</code>. It takes effect once a human merges it.</p>`
+    : html`<p class="notice">Recorded, not sent: this server was started without <code>--open-prs</code>. A real client would make these GitHub calls, in order:</p>
+<ol>${r.calls.map((c) => html`<li><code>${c.op}</code> ${callText(c)}</li>`)}</ol>`;
+  return html`<h1>${r.proposal.title}</h1>${head}
 ${proposalBlock(r.proposal)}`;
+}
+
+// ---------------------------------------------------------------- backlog
+
+/** Inputs for {@link beansPage}. */
+export interface BeansData {
+  /** Where the beans were read, e.g. `.beans`. */
+  dir: string;
+  ref: string;
+  /** Whether proposing opens a real PR (`--open-prs`) or only records it. */
+  sends: boolean;
+}
+
+/**
+ * `/beans`: the backlog board. The page is a shell; `/static/board.js` reads
+ * `/beans.json` and builds the board, its filters and its editor in the
+ * browser (the one page with a script, see design 02). Moves and edits are
+ * staged there and proposed together as one pull request.
+ */
+export function beansPage(d: BeansData): SafeHtml {
+  return html`<div class="backlog-head"><h1>Backlog</h1>
+<p class="lede">The beans in <code>${d.dir}/</code> at <code>${d.ref}</code>. Drag a card to move it, or open it to edit. Changes wait in the tray below until you propose them as one pull request${
+    d.sends ? ", opened under your gh login" : ", which this server only records (start it with --open-prs to send)"
+  }. The board shows a change once its PR is merged and the ref is fetched.</p></div>
+<div id="board" class="kb" data-src="/beans.json" data-sends="${d.sends ? "1" : ""}"><p class="quiet">Loading the backlog…</p></div>
+<noscript><p class="notice bad">The backlog board needs JavaScript.</p></noscript>
+<script src="/static/board.js" defer></script>`;
 }
 
 function callText(c: RecordedCall): string {

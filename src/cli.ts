@@ -13,6 +13,7 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { Octokit } from "@octokit/rest";
 import { fetchGhData } from "./dashboard/ghdata.js";
+import { GitHubPrClient } from "./dashboard/prclient.js";
 import { GitRef } from "./dashboard/project.js";
 import { WayfinderRunSource } from "./dashboard/runs.js";
 import { serveDashboard, type DashboardOptions } from "./dashboard/server.js";
@@ -46,8 +47,10 @@ commands:
            create crew's GitHub App (manifest flow); saves its key under --dir
   app check
            the config's App is installed on every repo, with exactly crew's permissions
-  serve [--port 4177] [--ref <ref>] [--runs <dir>] [--runs-layout wayfinder]
-           the dashboard on 127.0.0.1 (design 02); reads config at the default branch
+  serve [--port 4177] [--ref <ref>] [--runs <dir>] [--runs-layout wayfinder] [--open-prs]
+           the dashboard on 127.0.0.1 (design 02); reads config at the default branch.
+           --open-prs: a proposal (config edit, backlog move) opens a real PR under your gh login;
+           without it, proposals are only recorded
   service [--config <service.yaml>] [--plan]
            run every listed project's team on the schedule in its crew.yaml (design 03);
            --plan prints each project's next runs and starts nothing.
@@ -219,9 +222,11 @@ async function cmdAppCreate(opts: { name?: string; org?: string; port: string; d
 /**
  * `crew serve`: the dashboard (design 02) on 127.0.0.1 only. Config and
  * prompts are read at the control repo's default branch; a `--config`
- * outside the repo is dev mode. Never writes the repo or GitHub.
+ * outside the repo is dev mode. Never writes the repo; writes GitHub only
+ * with `--open-prs`, and then only a proposal's branch and pull request, as
+ * the operator's own login (design 02), never as the agents' App.
  */
-async function cmdServe(opts: { root: string; port: string; runs: string; layout: string; config?: string; ref?: string }): Promise<number> {
+async function cmdServe(opts: { root: string; port: string; runs: string; layout: string; config?: string; ref?: string; openPrs: boolean }): Promise<number> {
   const port = Number(opts.port);
   if (!Number.isInteger(port) || port < 1 || port > 65535) fail(`--port ${opts.port}: not a port`);
   if (opts.layout !== "wayfinder") fail(`--runs-layout ${opts.layout}: only "wayfinder" exists so far`);
@@ -243,6 +248,11 @@ async function cmdServe(opts: { root: string; port: string; runs: string; layout
     },
     log: (line) => process.stderr.write(`crew serve: ${line}\n`),
   };
+  if (opts.openPrs) {
+    // Read once, here, so a missing login fails at startup rather than on the first proposal.
+    const octokit = operatorOctokit();
+    dash.prClient = () => new GitHubPrClient((route, params) => octokit.request(route, params));
+  }
   if (opts.config !== undefined) {
     const abs = resolve(opts.config);
     const rel = relative(opts.root, abs);
@@ -253,6 +263,7 @@ async function cmdServe(opts: { root: string; port: string; runs: string; layout
   await serveDashboard(dash, port);
   console.log(`crew dashboard on http://127.0.0.1:${port}/ (loopback only), reading ${ref} of ${opts.root}`);
   if (dash.externalConfig) console.log(`dev mode: config from ${dash.externalConfig}`);
+  console.log(opts.openPrs ? "proposals open real pull requests, as your gh login" : "proposals are recorded, not sent (--open-prs sends them)");
   console.log(`from another machine: ssh -N -L ${port}:127.0.0.1:${port} <this host>, then open http://localhost:${port}/`);
   return new Promise(() => {});
 }
@@ -288,6 +299,7 @@ async function main(argv: string[]): Promise<number> {
       runs: { type: "string", default: join(homedir(), ".local", "state", "wayfinder-agents", "runs") },
       "runs-layout": { type: "string", default: "wayfinder" },
       plan: { type: "boolean", default: false },
+      "open-prs": { type: "boolean", default: false },
       help: { type: "boolean", short: "h" },
     },
   });
@@ -330,6 +342,7 @@ async function main(argv: string[]): Promise<number> {
       port: values.port ?? "4177",
       runs: values.runs,
       layout: values["runs-layout"],
+      openPrs: values["open-prs"],
       ...(values.config !== undefined && { config: values.config }),
       ...(values.ref !== undefined && { ref: values.ref }),
     });

@@ -47,8 +47,13 @@ evidence are one click away, never in front.
 Drill-downs stay reachable but secondary: the PR pipeline, runs and
 transcripts, lanes, config.
 
+6. **Shape the backlog.** The backlog board (`/beans`): the project's beans
+   by status or priority, searchable and filterable by tag, owner, type and
+   priority; drag to move, open to edit, add new ones. Changes are staged
+   and proposed together as one pull request.
+
 Non-goals for now: starting or stopping runs, editing labels, merging, any
-GitHub write other than the (deferred) config PR.
+GitHub write other than a proposal's pull request.
 
 ## Where it runs and how it is reached
 
@@ -84,10 +89,16 @@ keeps that property in both directions.
   the base, and refuses a branch that starts with any role's branch prefix:
   a config PR attributed to a role would be adopted by the review loop as that
   role's work.
-- **In this version the only `PrClient` is a recording fake.** Proposing
-  records the calls the real client would make and shows the would-be PR
-  (branch, base, per-file diff, body) on `/proposals`. Nothing is pushed.
-  Wiring a real client is deferred (see below).
+- **Proposals are recorded unless the server is told to send them.** By
+  default the `PrClient` is a recording fake: proposing records the calls a
+  real client would make and shows the would-be PR (branch, base, per-file
+  diff, body) on `/proposals`. With `crew serve --open-prs` it is
+  `GitHubPrClient`, which opens the PR through the REST API's git data
+  endpoints (read the base's head, create the branch, one commit of whole
+  files, open the PR) as the operator's own `gh` login, never the agents'
+  App (Ben, 2026-11-28). Its only ref update is to the branch it just
+  created. `--open-prs` reads the login at startup, so a missing one fails
+  there, not on the first proposal.
 
 `--config` (as used with `examples/wayfinder/crew.yaml`) reads the config from
 a file outside the control repo. That is a development mode: the dashboard
@@ -105,8 +116,9 @@ in the control repo as a new file, with a warning, because that is where
 | `/runs`, `/runs/<date>/<run>`, `/runs/<date>/<run>/<session>` | Runs, one run's sessions and decisions in words, a session's transcript. Cost per day is folded. |
 | `/lanes` | Each author's lane, as the reviewer reads it, and the files each gate covers at the ref. |
 | `/config` | Models, budgets, schedules (in words, cron on the side), limits, gates, and `crew check`'s notes. |
-| `/roles/<name>/edit`, `/roles/new` | The editor. **Preview** validates; **Propose** records the PR. |
-| `/proposals` | The proposals recorded since the server started (linked from the footer). |
+| `/roles/<name>/edit`, `/roles/new` | The editor. **Preview** validates; **Propose** records or opens the PR. |
+| `/beans` | The backlog board (see "The backlog board"). |
+| `/proposals` | The proposals made since the server started, recorded or opened (linked from the footer). |
 
 Presentation rules: human words over internal tokens ("Waiting for your
 review", not `needs-human`; "every hour at :20", not `20 * * * *`; "Sonnet",
@@ -117,9 +129,47 @@ don't exist yet") rather than a box at the top. One accent colour means
 "needs you"; red means something broke. Agents' log entries are set in a
 serif, so their voice reads apart from the dashboard's.
 
-Pages are server-rendered HTML with one stylesheet. There is no JavaScript:
-`<details>` covers expansion, forms post, and the home page reloads with
-`<meta http-equiv="refresh">`.
+Pages are server-rendered HTML with one stylesheet. Every page but the
+backlog board works without JavaScript: `<details>` covers expansion, forms
+post, and the home page reloads with `<meta http-equiv="refresh">`.
+
+### The backlog board
+
+The project's backlog is beans (https://github.com/hmans/beans): one Markdown
+file per item in `.beans/` (`.beans.yml`'s `beans.path`), status, priority,
+type, tags and `blocked_by` in front matter, the description below. The board
+reads them at the ref like everything else; archived beans are not shown.
+
+Dragging and live filtering need a script, so `/beans` is the one page with
+one: `/static/board.js`, served by crew from a module like the stylesheet.
+The CSP allows `script-src 'self'` and nothing inline, so text an agent wrote
+that slipped past escaping still cannot run; the script itself builds the DOM
+with `textContent` only (a test refuses `innerHTML` and its kin). It reads
+`/beans.json` and draws the board:
+
+- columns by status (completed and scrapped behind "Show done") or by
+  priority; dragging a card to a column changes that field;
+- search over ids, titles, descriptions and tags; filters by owner, type,
+  priority and any number of tags, kept in the URL;
+- a side panel to edit title, status, type, priority, tags, `blocked_by` and
+  the description, and to add a bean.
+
+**Owner** is derived, not stored: a bean tagged `agent::<role>` is that
+role's, and an author's `beanTags` in `crew.yaml` lists the tags whose beans
+it owns (`security: {beanTags: [area::auth]}`).
+
+Changes are **staged** in the browser (in `localStorage`, so a reload keeps
+them) and proposed together: `POST /beans/propose` with the page's CSRF
+token. The server trusts none of it: `planBeanChanges` checks every edit
+(known statuses, priorities and types; one-line titles; plain tags; links to
+beans that exist; no bean twice; no edit that changes nothing) and turns them
+into whole files, refusing the whole batch with every problem listed. An edit
+rewrites only the front matter lines whose values change, plus `updated_at`;
+an untouched list item keeps its original line, so a diff is exactly the
+change. A new bean gets a fresh `<prefix><random>` id and a file named the way
+beans names it. The batch becomes one PR on `crew-beans/<id or N-beans>-<time>`,
+outside every role's prefix. After proposing, the moved cards stay where they
+were put, marked with the PR, until the ref moves on.
 
 ### Where the home page's facts come from
 
@@ -246,13 +296,14 @@ same PR path, so it needs no new trust. Designed, not built.
   escapes every interpolation unless it is already a `SafeHtml` built the same
   way. Prompts, transcripts, PR titles, review bodies and log lines are text
   written by agents and by strangers on GitHub; none is rendered as Markdown
-  or HTML. A strict Content-Security-Policy (`default-src 'none'`, no
-  scripts) backs this up.
+  or HTML. A strict Content-Security-Policy (`default-src 'none'`; scripts
+  only from this server, never inline: the backlog board's) backs this up.
 - **Secrets**: the App key is loaded only through the existing `access()`
   path for `computeStatus`; nothing renders or logs credentials, environment
   variables or request bodies.
-- **No writes**: the server never writes to the control repo or to GitHub in
-  this version.
+- **Writes**: the server never writes to the control repo's checkout. Its
+  only GitHub write is a proposal's branch and pull request, and only when
+  started with `--open-prs`.
 
 ## Dependencies
 
@@ -263,11 +314,13 @@ step or a large tree for what is a handful of routes.
 
 ## Deferred
 
-- **A real `PrClient`** (Octokit: create ref, commit files via the contents
-  API, open PR). Decided (Ben, 2026-11-28), to build later: config PRs open
-  under the manager's own `gh` login, not the agents' App; the config moves to
-  `.crew/crew.yaml` in the control repo, which ends dev mode; the principal
-  does not review config PRs; loopback-only with no login stays.
+- **The rest of the real-PR decision** (Ben, 2026-11-28). Built: PRs open
+  under the manager's own `gh` login (`--open-prs`). Still to do: the config
+  moves to `.crew/crew.yaml` in the control repo, which ends dev mode; the
+  principal does not review config PRs; loopback-only with no login stays.
+- **The backlog board's open PRs.** Proposing the same bean twice opens two
+  PRs that conflict on `updated_at`; the board does not yet read open
+  `crew-beans/` PRs to warn.
 - **Editing the shared preambles** from the editor (they are shown, not
   editable, today).
 - **Reading systemd timers** so "next run" reflects a stopped timer rather

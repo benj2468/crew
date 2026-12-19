@@ -66,6 +66,12 @@ const author = z.object({
    * author's, and asks the roles whose lanes it touches for a peer review.
    */
   lane: z.string({ error: "a lane is a description of what the role owns, in prose" }).trim().min(1, "a lane cannot be empty"),
+  /**
+   * Backlog tags (beans' `tags`, e.g. `area::auth`) whose beans this role
+   * owns, for the dashboard's backlog board. A bean tagged `agent::<role>`
+   * is that role's without being listed here.
+   */
+  beanTags: z.array(z.string().min(1)).optional(),
 });
 
 const reviewer = z.object({
