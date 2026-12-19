@@ -9,7 +9,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { resolveAppDir, loadAppCredentials } from "./appauth.js";
 import { parseConfig, type Config } from "./config.js";
-import { configAccess, fetchSnapshots, mintInstallationToken } from "./github.js";
+import { configAccess, fetchSnapshots, mintInstallationToken, type GitHubAccess } from "./github.js";
 import { runReview, runSweep, runWork } from "./loop.js";
 import { feedbackDue } from "./plan.js";
 import { Run, showAt } from "./runner.js";
@@ -64,7 +64,7 @@ export function defaultStateDir(project: string): string {
 }
 
 /** How to run this same crew again: node, its loader flags (tsx), and the entry script. */
-function selfArgv(): string[] {
+export function selfArgv(): string[] {
   return [process.execPath, ...process.execArgv, process.argv[1]!];
 }
 
@@ -138,22 +138,35 @@ export async function cmdRun(o: RunCmdOptions, cmd: "work" | "review" | "sweep",
  * is not started twice.
  */
 export async function cmdPoke(o: RunCmdOptions, unitPrefix: string): Promise<number> {
-  mkdirSync(o.stateDir, { recursive: true });
-  const snaps = await fetchSnapshots(await configAccess(o.config), o.config);
-  for (const { role, at } of feedbackDue(o.config, snaps)) {
-    const seenPath = join(o.stateDir, `poke-${role}`);
-    const seen = existsSync(seenPath) ? readFileSync(seenPath, "utf8").trim() : "";
-    if (seen && Date.parse(at) <= Date.parse(seen)) continue;
+  await poke(o.config, o.stateDir, await configAccess(o.config), (role, at) => {
     const unit = `${unitPrefix}${role}.service`;
     process.stderr.write(`crew poke: a human commented on a ${role} PR at ${at}; starting ${unit}\n`);
     const r = spawnSync("systemctl", ["--user", "start", "--no-block", unit], { stdio: "inherit" });
-    if (r.status !== 0) {
-      process.stderr.write(`crew poke: could not start ${unit}\n`);
-      continue;
-    }
-    writeFileSync(seenPath, at + "\n");
-  }
+    if (r.status !== 0) process.stderr.write(`crew poke: could not start ${unit}\n`);
+    return r.status === 0;
+  });
   return 0;
+}
+
+/**
+ * Poke's decision, for `crew poke` and `crew service`: call `start` for each
+ * role a human has left the last word for since it was last started for
+ * them. A start that reports failure is tried again on the next poke.
+ */
+export async function poke(
+  config: Config,
+  stateDir: string,
+  gh: GitHubAccess,
+  start: (role: string, at: string) => boolean | Promise<boolean>,
+): Promise<void> {
+  mkdirSync(stateDir, { recursive: true });
+  const snaps = await fetchSnapshots(gh, config);
+  for (const { role, at } of feedbackDue(config, snaps)) {
+    const seenPath = join(stateDir, `poke-${role}`);
+    const seen = existsSync(seenPath) ? readFileSync(seenPath, "utf8").trim() : "";
+    if (seen && Date.parse(at) <= Date.parse(seen)) continue;
+    if (await start(role, at)) writeFileSync(seenPath, at + "\n");
+  }
 }
 
 /**

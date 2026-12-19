@@ -212,3 +212,31 @@ export function jobEnv(base: Readonly<Record<string, string | undefined>>): Reco
   for (const [k, v] of Object.entries(base)) if (v !== undefined && PASSED_ON.test(k)) out[k] = v;
   return out;
 }
+
+const pad2 = (n: number) => String(n).padStart(2, "0");
+
+/**
+ * `crew service --plan`'s lines for one project: each schedule key's next
+ * run and what it does, soonest first. Times are local; a run not today
+ * shows its date.
+ */
+export function describeSchedule(p: ServiceProject, config: Config, now: Date): string[] {
+  const keys = Object.keys(config.schedule);
+  if (keys.length === 0) return ["  nothing scheduled: crew.yaml has no schedule:"];
+  const width = Math.max(...keys.map((k) => k.length));
+  const sameDay = (d: Date) => d.toDateString() === now.toDateString();
+  return keys
+    .map((key) => ({ key, next: nextRun(config.schedule[key]!, now) }))
+    .sort((a, b) => (a.next?.getTime() ?? Infinity) - (b.next?.getTime() ?? Infinity))
+    .map(({ key, next }) => {
+      const hhmm = next && `${pad2(next.getHours())}:${pad2(next.getMinutes())}`;
+      const date = next && `${next.getFullYear()}-${pad2(next.getMonth() + 1)}-${pad2(next.getDate())}`;
+      const time = next === null ? "never" : sameDay(next) ? hhmm : `${date} ${hhmm}`;
+      const job = jobFor(p, config, key);
+      const what =
+        job.kind === "poke"
+          ? "poke: start a role's unit when a human is waiting on it"
+          : `${job.args.slice(0, job.args[0] === "work" ? 2 : 1).join(" ")}  (${job.unit})`;
+      return `  ${time}  ${key.padEnd(width)}  ${what}`;
+    });
+}
