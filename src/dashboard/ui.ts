@@ -36,6 +36,8 @@ export interface Chrome {
   refreshSeconds?: number;
   /** The page uses the window's full width (the backlog board). */
   wide?: boolean;
+  /** One of several projects on this server: link back to the list. */
+  allProjects?: boolean;
 }
 
 const NAV: [string, string][] = [
@@ -142,7 +144,7 @@ export function layout(chrome: Chrome, title: string, active: string, body: Html
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 ${chrome.refreshSeconds ? html`<meta http-equiv="refresh" content="${chrome.refreshSeconds}">` : ""}
 <title>${title} – crew – ${chrome.project}</title><link rel="stylesheet" href="/static/style.css"></head>
-<body><header class="top"><a class="brand" href="/">${chrome.project}<span> crew</span></a>
+<body><header class="top">${chrome.allProjects ? html`<a class="up" href="/p/">All projects</a>` : ""}<a class="brand" href="/">${chrome.project}<span> crew</span></a>
 <nav aria-label="Sections">${NAV.map(([href, label]) => html`<a href="${href}"${active === href ? html` aria-current="page"` : ""}>${label}</a>`)}</nav></header>
 ${chrome.externalConfig ? html`<p class="notice dev">Dev mode: the config is read from <code>${chrome.externalConfig}</code>, outside the control repo.</p>` : ""}
 <main${chrome.wide ? html` class="wide"` : ""}>${body}</main>

@@ -407,7 +407,7 @@ export const BOARD_JS = String.raw`
     var body = new URLSearchParams();
     body.set("_csrf", S.data.csrf);
     body.set("changes", JSON.stringify(changes));
-    fetch("/beans/propose", { method: "POST", body: body, credentials: "same-origin", headers: { accept: "application/json" } })
+    fetch(root.getAttribute("data-propose"), { method: "POST", body: body, credentials: "same-origin", headers: { accept: "application/json" } })
       .then(function (r) {
         return r.json().catch(function () { return { ok: false, errors: ["the server answered " + r.status] }; });
       })

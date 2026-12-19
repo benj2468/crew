@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import type { GhData } from "../../src/dashboard/ghdata.js";
 import { homePage, rolePage } from "../../src/dashboard/home.js";
-import { agentCards, buildAttention, buildFeed, type OverviewInput } from "../../src/dashboard/overview.js";
+import { agentCards, buildAttention, buildFeed, currentRuns, type OverviewInput } from "../../src/dashboard/overview.js";
 import { prsPage, runPage, transcriptPage } from "../../src/dashboard/pages.js";
 import type { RunDetail } from "../../src/dashboard/runs.js";
 import { parseTranscript } from "../../src/dashboard/transcript.js";
@@ -55,12 +55,21 @@ const run: RunDetail = {
 
 const input: OverviewInput = { config: c, now: NOW, runs: [run], gh, problems: [{ level: "error", message: EVIL }] };
 
+const liveRun = {
+  ...run,
+  id: "2026-11-28/195000-work-backend",
+  startedAt: "2026-11-28T19:50:00-08:00",
+  sessions: [{ agent: EVIL, model: EVIL, task: EVIL, startedAt: "2026-11-28T19:50:00-08:00", result: { kind: "none" as const } }],
+};
+const liveInput: OverviewInput = { ...input, runs: [liveRun, run] };
+
 describe("pages escape untrusted text", () => {
-  it("on the home page: questions, log entries, the feed and PR titles", () => {
+  it("on the home page: questions, log entries, running sessions, the feed and PR titles", () => {
     const out = homePage({
       config: c,
       now: NOW,
       attention: buildAttention(input),
+      running: currentRuns(liveInput),
       cards: agentCards(input),
       feed: buildFeed(input, new Date("2026-11-28T00:00:00-08:00")),
       since: null,
@@ -68,6 +77,25 @@ describe("pages escape untrusted text", () => {
       gh: { data: gh, error: EVIL },
     }).value;
     noRawMarkup(out);
+    // The live session has no files yet, so the link is to its run.
+    expect(out).toContain('<a href="/runs/2026-11-28/195000-work-backend">The run so far</a>');
+    expect(out).toContain("10 min in, of a 2 h limit");
+  });
+
+  it("on the home page, says when nothing is running and what runs next", () => {
+    const out = homePage({
+      config: c,
+      now: NOW,
+      attention: [],
+      running: currentRuns(input),
+      cards: agentCards(input),
+      feed: [],
+      since: null,
+      notes: { errors: [], warnings: [] },
+      gh: { data: gh },
+    }).value;
+    expect(out).toContain("Nothing is running.");
+    expect(out).toMatch(/Next: <a href="\/roles\/backend">backend<\/a> <time[^>]*>in 1 h<\/time>/);
   });
 
   it("on a role page, including every prompt part", () => {

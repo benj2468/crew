@@ -20,6 +20,7 @@ npm run crew -- app create [--name <n>]                               # create c
 npm run crew -- app check  --root <control-repo>                      # App installed everywhere, permissions exact
 npm run crew -- serve      --root <control-repo> [--port 4177]        # the dashboard, on 127.0.0.1 (design 02)
 npm run crew -- serve      --root <control-repo> --open-prs           # ...whose proposals (backlog board, role edits) open real PRs
+npm run crew -- serve      --service [--config <service.yaml>]        # one dashboard for every project the service runs, at /p/<name>/
 npm run crew -- service    [--config <service.yaml>] [--plan]         # run every listed project on its crew.yaml schedule (design 03)
 npm test
 ```
@@ -95,6 +96,16 @@ cleaned tree.
 
 The generated config is also at `/etc/crew/service.yaml`, for
 `crew service --plan --config /etc/crew/service.yaml`.
+
+`serveDashboard = true;` adds a second user unit, `crew-dashboard`, running
+`crew serve --service` on `socketAddr` (default `127.0.0.1:4177`): every
+project under `/p/<name>/`, with a list of them, and what each is running, at
+`/`. It reads the service's own clones, which the service keeps fetched, and
+its runs, so it is never staler than `fetchMinutes`. It is its own process, so
+a dashboard failure never stops a run, and it only records proposals. The
+dashboard has no login: on loopback, reach it with
+`ssh -N -L 4177:127.0.0.1:4177 <host>`; set `socketAddr` to another address
+(a Tailscale IP, say) only on a network you trust.
 
 The user needs a `claude login`, and the App's key in
 `~/.config/crew/apps/<slug>/` if the config names one. The module turns on

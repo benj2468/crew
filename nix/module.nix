@@ -144,6 +144,20 @@ in
       default = { };
       description = "One agent team per project, keyed by a short name (its default state dir and unit prefix).";
     };
+    serveDashboard = mkEnableOption ''
+      the dashboard (`crew serve --service`) as its own user unit, `crew-dashboard`:
+      every project above under `/p/<name>/`, read from the service's clones and runs.
+      A separate process, so a dashboard failure never stops a run'';
+    socketAddr = mkOption {
+      type = types.str;
+      default = "127.0.0.1:4177";
+      example = "100.64.0.7:4177";
+      description = ''
+        Where the dashboard listens, `host:port` (`[v6]:port` for IPv6). The
+        dashboard has no login: on loopback (the default) reach it over
+        `ssh -L`; any other address lets everyone who can reach it read it.
+      '';
+    };
   };
 
   config = mkIf cfg.enable {
@@ -198,6 +212,24 @@ in
         ExecStart = "${lib.getExe cfg.package} service --config ${serviceFile}";
         Restart = "on-failure";
         RestartSec = "30s";
+      };
+    };
+
+    # Reads only: the service's clones (which the service fetches), its runs,
+    # and GitHub as the App. Proposals are recorded, never sent, from here.
+    systemd.user.services.crew-dashboard = mkIf cfg.serveDashboard {
+      description = "crew dashboard: ${lib.concatStringsSep ", " (lib.attrNames cfg.projects)}";
+      wantedBy = [ "default.target" ];
+      after = [ "crew.service" ];
+      unitConfig.ConditionUser = cfg.user;
+      path = [
+        pkgs.git
+        pkgs.gh
+      ];
+      serviceConfig = {
+        ExecStart = "${lib.getExe cfg.package} serve --service --config ${serviceFile} --listen ${cfg.socketAddr}";
+        Restart = "always";
+        RestartSec = "10s";
       };
     };
   };

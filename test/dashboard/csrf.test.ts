@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkPost, checkRequest, isLocalHost, newCsrfToken } from "../../src/dashboard/csrf.js";
+import { checkPost, checkRequest, isAllowedHost, isLocalHost, newCsrfToken } from "../../src/dashboard/csrf.js";
 
 const SECRET = "a".repeat(64);
 
@@ -62,5 +62,26 @@ describe("checkPost", () => {
 
   it("refuses a foreign Host", () => {
     expect(checkPost({ ...ok, host: "evil.example" }, SECRET, SECRET)).toMatchObject({ ok: false });
+  });
+});
+
+describe("a server listening on another address", () => {
+  const hosts = ["100.64.0.7", "box.tail1234.ts.net", "[fd00::7]"];
+
+  it("accepts that host on any port, as well as loopback", () => {
+    expect(isAllowedHost("100.64.0.7:4177", hosts)).toBe(true);
+    expect(isAllowedHost("BOX.tail1234.ts.net", hosts)).toBe(true);
+    expect(isAllowedHost("[fd00::7]:4177", hosts)).toBe(true);
+    expect(isAllowedHost("localhost:4177", hosts)).toBe(true);
+    expect(checkRequest({ host: "100.64.0.7:4177" }, hosts)).toEqual({ ok: true });
+  });
+
+  it("still refuses any other host, and other origins on a post", () => {
+    expect(isAllowedHost("evil.example", hosts)).toBe(false);
+    expect(isAllowedHost("100.64.0.7.evil.example", hosts)).toBe(false);
+    expect(isAllowedHost(undefined, hosts)).toBe(false);
+    expect(checkRequest({ host: "100.64.0.7" })).toMatchObject({ ok: false });
+    expect(checkPost({ host: "100.64.0.7:4177", origin: "http://evil.example" }, SECRET, SECRET, hosts)).toMatchObject({ ok: false });
+    expect(checkPost({ host: "100.64.0.7:4177", origin: "http://100.64.0.7:4177" }, SECRET, SECRET, hosts)).toEqual({ ok: true });
   });
 });

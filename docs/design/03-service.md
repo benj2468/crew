@@ -83,3 +83,8 @@ timers.
   `gh` login on the host. It is retried at every fetch until it succeeds.
 - M4 (event triggers) has a home now: a webhook handler in the service would
   replace poke's polling without a second process.
+- The dashboard reads what the service keeps: `crew serve --service` shows
+  every listed project from the service's clones and runs (design 02), and
+  the module runs it as a second unit, `crew-dashboard`, with
+  `serveDashboard`. It stays out of this process, so a dashboard failure
+  never stops a run, and the service never answers HTTP.

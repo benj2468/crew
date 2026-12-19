@@ -332,7 +332,7 @@ export function beansPage(d: BeansData): SafeHtml {
 <p class="lede">The beans in <code>${d.dir}/</code> at <code>${d.ref}</code>. Drag a card to move it, or open it to edit. Changes wait in the tray below until you propose them as one pull request${
     d.sends ? ", opened under your gh login" : ", which this server only records (start it with --open-prs to send)"
   }. The board shows a change once its PR is merged and the ref is fetched.</p></div>
-<div id="board" class="kb" data-src="/beans.json" data-sends="${d.sends ? "1" : ""}"><p class="quiet">Loading the backlog…</p></div>
+<div id="board" class="kb" data-src="/beans.json" data-propose="/beans/propose" data-sends="${d.sends ? "1" : ""}"><p class="quiet">Loading the backlog…</p></div>
 <noscript><p class="notice bad">The backlog board needs JavaScript.</p></noscript>
 <script src="/static/board.js" defer></script>`;
 }

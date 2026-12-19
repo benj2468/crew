@@ -29,6 +29,14 @@ evidence are one click away, never in front.
    merge, agents that have not run for well past their schedule, sessions that
    failed today, and spend well above a role's usual level. Empty, it says
    "Nothing needs you."
+   Beside it, **what is running right now**: each run with a session still
+   going, who is doing what ("principal is reviewing #11, round 1 of 3"),
+   how long it has run against the session time limit (red past 80%), a
+   link to the transcript so far, and what the run's earlier sessions did.
+   A session counts as running while it has no end line, is inside the time
+   limit, and no later run has started a session: runs hold the project's
+   lock, so a later run's session means the earlier one's orchestrator was
+   killed. With nothing running, it says so and names the next scheduled run.
 2. **What is each agent doing, and is it OK?** One card per agent: a
    plain-language status (working on #156, waiting for review, idle, blocked:
    <reason>, hasn't run for 10 h), the last thing it did with a relative time,
@@ -58,7 +66,8 @@ GitHub write other than a proposal's pull request.
 ## Where it runs and how it is reached
 
 `crew serve --root <control-repo> [--config <file>] [--port 4177]` starts a
-plain `node:http` server **bound to 127.0.0.1 only**. The manager reaches it
+plain `node:http` server **bound to 127.0.0.1** (unless `--listen` says
+otherwise; see below). The manager reaches it
 over an SSH tunnel:
 
 ```bash
@@ -67,6 +76,27 @@ ssh -N -L 4177:127.0.0.1:4177 <host>     # then open http://localhost:4177/
 
 It runs on the same box as the agents because that is where the run logs are,
 and because it needs the same read access to GitHub that `crew status` has.
+
+**Several projects, always on (2026-12-19).** `crew serve --service [--config
+<service.yaml>]` reads the same file `crew service` does (design 03) and shows
+every project in it, each under `/p/<name>/`, with a projects page at `/`
+listing them and what each is running. Each project is read from the
+service's own clone (`<stateDir>/repo`) at its default branch, and its runs
+from `<stateDir>/runs`; the service fetches the clones every `fetchMinutes`,
+so the dashboard needs no fetch of its own and is never staler than that. A
+project the service has not cloned yet is listed as such. The pages are
+written with root-relative links, and the server puts the project's prefix
+on them (`href`, `action` and the board's `data-` sources) as it sends
+them, rather than threading a prefix through every template; the visit
+cookie is scoped to the project's path, so each keeps its own "since your
+last visit". The NixOS module runs it as its own user unit,
+`crew-dashboard`, when `serveDashboard` is set: a separate process, so a
+dashboard failure never stops a run.
+
+`--listen <host:port>` binds another address (the module's `socketAddr`).
+The dashboard has no login, so that is for a network the manager trusts (a
+tailnet, say); the Host and Origin checks then accept that address as well
+as loopback, and `crew serve` prints a warning.
 
 ## The rule it must not break: config is read from the default branch
 
@@ -110,7 +140,7 @@ in the control repo as a new file, with a warning, because that is where
 
 | Path | What |
 |---|---|
-| `/` | Home: what needs you, the team (one card per agent), what happened since your last visit, links onward. Reloads itself every 60 s. |
+| `/` | Home: what needs you with what is running now beside it, the team (one card per agent), what happened since your last visit, links onward. Reloads itself every 60 s. |
 | `/roles/<name>` | How this agent is doing and what to change, then its log entry, open PRs, sessions (folded), the full effective prompt (each part folded) and config (folded). |
 | `/prs` | The PR pipeline, grouped by what it waits on, in words ("Waiting for you", "Changes requested"). |
 | `/runs`, `/runs/<date>/<run>`, `/runs/<date>/<run>/<session>` | Runs, one run's sessions and decisions in words, a session's transcript. Cost per day is folded. |

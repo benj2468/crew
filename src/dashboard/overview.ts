@@ -342,17 +342,103 @@ export function didPhrase(s: Session): string {
   }
 }
 
+/**
+ * The sessions still running: no end line, started less than the session
+ * time limit ago, in a run no later run has superseded. Runs hold the
+ * project's lock for their whole length, so once a later run has started a
+ * session, an earlier run's open session was left by a killed orchestrator.
+ * (A later run with no sessions may be one that gave up waiting for the lock,
+ * so it supersedes nothing.)
+ */
+function liveSessions(input: OverviewInput): Set<Session> {
+  const now = input.now.getTime();
+  const timeout = durationMs(input.config.limits.runTimeout);
+  const withSessions = input.runs.filter((r) => r.sessions.length);
+  const newest = Math.max(...withSessions.map((r) => ms(r.startedAt)));
+  const live = new Set<Session>();
+  for (const run of withSessions) {
+    if (ms(run.startedAt) < newest) continue;
+    for (const s of run.sessions) {
+      if (s.endedAt === undefined && s.result.kind === "none" && now - ms(s.startedAt) < timeout) live.add(s);
+    }
+  }
+  return live;
+}
+
+/** A run with a session still going, for "Running now". */
+export interface CurrentRun {
+  runId: string;
+  href: string;
+  /** What the run is, in words: `backend's work run`, `the review run`. */
+  what: string;
+  startedAt: string;
+  /** The sessions still going (one, unless the log is unusual). */
+  live: {
+    role: string | null;
+    agent: string;
+    model: string;
+    /** `answering review on #5`. */
+    doing: string;
+    startedAt: string;
+    href: string;
+    /** The session time limit, in milliseconds: a session is stopped once it has run this long. */
+    limitMs: number;
+  }[];
+  /** The run's sessions that have ended, oldest first. */
+  done: { role: string | null; agent: string; text: string; at: string; href: string; failed: boolean }[];
+  /** API-equivalent cost of the ended sessions so far. */
+  costUsd: number;
+}
+
+/** A run's command in words: `work-backend` → `backend's work run`, `review` → `the review run`. */
+export function runWords(command: string): string {
+  const m = /^work-(.+)$/.exec(command);
+  return m ? `${m[1]}'s work run` : `the ${command} run`;
+}
+
+/** The runs going on right now, newest first. Empty when nothing is running. */
+export function currentRuns(input: OverviewInput): CurrentRun[] {
+  const live = liveSessions(input);
+  const limitMs = durationMs(input.config.limits.runTimeout);
+  const out: CurrentRun[] = [];
+  for (const run of input.runs) {
+    if (!run.sessions.some((s) => live.has(s))) continue;
+    const ref = (s: Session): Ref => ({ runId: run.id, session: s, role: agentToRole(input.config, s.agent) });
+    const ended = run.sessions.filter((s) => s.endedAt !== undefined);
+    out.push({
+      runId: run.id,
+      href: `/runs/${run.id}`,
+      what: runWords(run.command),
+      startedAt: run.startedAt,
+      live: run.sessions
+        .filter((s) => live.has(s))
+        .map((s) => ({
+          role: ref(s).role,
+          agent: s.agent,
+          model: modelName(s.model),
+          doing: taskPhrase(s.task),
+          startedAt: s.startedAt,
+          href: sessionHref(ref(s)),
+          limitMs,
+        })),
+      done: ended.map((s) => ({ role: ref(s).role, agent: s.agent, text: didPhrase(s), at: s.endedAt!, href: sessionHref(ref(s)), failed: failed(s) })),
+      costUsd: ended.reduce((a, s) => a + (s.costUsd ?? 0), 0),
+    });
+  }
+  return out.sort((a, b) => ms(b.startedAt) - ms(a.startedAt));
+}
+
 /** One card per role, in config order. */
 export function agentCards(input: OverviewInput): AgentCard[] {
   const { config } = input;
   const now = input.now.getTime();
   const all = sessions(input);
   const statuses = input.gh?.statuses ?? [];
-  const timeout = durationMs(config.limits.runTimeout);
+  const running = liveSessions(input);
 
   return Object.entries(config.roles).map(([name, r]) => {
     const mine = all.filter((x) => x.role === name);
-    const live = mine.find((x) => x.session.endedAt === undefined && x.session.result.kind === "none" && now - ms(x.session.startedAt) < timeout);
+    const live = mine.find((x) => running.has(x.session));
     const lastEnded = mine.find((x) => x.session.endedAt !== undefined);
     const expr = config.schedule[name];
     const card: AgentCard = {

@@ -68,6 +68,36 @@ ol.actions{list-style:none;margin:0;padding:0;display:grid;gap:.7rem}
 .action .why{margin:0;color:var(--ink);max-width:60rem}
 .action details{margin-top:.3rem;font-size:.9rem;color:var(--muted)}
 
+/* The top row: what needs you, and beside it what is running now. */
+.home-top{display:grid;grid-template-columns:minmax(0,1fr) minmax(15rem,20rem);gap:1.5rem 2.6rem;align-items:start}
+.running{padding-top:.35rem}
+.running h2{margin:0 0 .7rem;font-size:1rem;color:var(--muted)}
+.running .idle{margin:0;font-weight:550}
+.running .next{font-size:.9rem}
+.run-now{padding:.75rem .95rem;background:var(--card);border:1px solid var(--rule);border-radius:8px;margin-bottom:.7rem}
+.run-now .what{margin:0 0 .35rem;font-size:.85rem;color:var(--muted)}
+.run-now .doing{margin:0;font-weight:600;display:flex;align-items:baseline;gap:.45rem}
+.run-now .doing a{text-decoration:none}
+.run-now .meta{margin:.15rem 0 0;font-size:.85rem;color:var(--muted)}
+.run-now .meta.late{color:var(--bad)}
+.pulse{width:.55rem;height:.55rem;border-radius:50%;background:var(--ok);flex:none;align-self:center;animation:pulse 1.6s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.3}}
+ol.so-far{list-style:none;margin:.55rem 0 0;padding:.45rem 0 0;border-top:1px solid var(--rule);font-size:.85rem;display:grid;gap:.15rem}
+ol.so-far li.bad{color:var(--bad)}
+ol.so-far a.quiet{text-decoration:none}
+.run-now .cost{margin:.4rem 0 0;font-size:.78rem;color:var(--muted)}
+@media (max-width:52rem){.home-top{grid-template-columns:1fr}}
+
+/* The projects page, when one server shows several. */
+header.top .up{text-decoration:none;color:var(--muted);font-size:.88rem}
+header.top .up::after{content:" /";color:var(--rule)}
+ul.projects{list-style:none;margin:0;padding:0;display:grid;gap:.7rem}
+.project{padding:.85rem 1.1rem;background:var(--card);border:1px solid var(--rule);border-radius:8px}
+.project h2{margin:0 0 .3rem;font-size:1.15rem;display:flex;align-items:baseline;gap:.5rem}
+.project h2 a{text-decoration:none}
+.project .doing{margin:.15rem 0;display:flex;align-items:baseline;gap:.45rem}
+.project p{margin:0}
+
 /* The team. */
 .agents{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,26rem),1fr));gap:0 2.4rem}
 .agent{padding:1.1rem 0 1.2rem;border-top:1px solid var(--rule)}

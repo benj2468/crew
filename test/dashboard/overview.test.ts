@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Problem } from "../../src/check.js";
 import type { GhData } from "../../src/dashboard/ghdata.js";
-import { agentCards, buildAttention, buildFeed, configNotes, roleReport, type OverviewInput } from "../../src/dashboard/overview.js";
+import { agentCards, buildAttention, buildFeed, configNotes, currentRuns, roleReport, type OverviewInput } from "../../src/dashboard/overview.js";
 import type { Run, Session } from "../../src/dashboard/runs.js";
 import type { PrStatus } from "../../src/status.js";
 import { baseDoc, cfg } from "../fixtures.js";
@@ -220,6 +220,40 @@ describe("agentCards", () => {
     const { gh: _unused, ...noGh } = input();
     const cards2 = agentCards(noGh);
     expect(cards2.find((x) => x.role === "security")!.status).toBe("Blocked: needs a board");
+  });
+});
+
+describe("currentRuns", () => {
+  const liveRun: Run = { ...run("2026-11-28/194500-work-backend", T("19:45"), [
+    s("backend-engineer", "Mode: work", T("19:45"), T("19:50"), { kind: "opened", pr: 11 }, 1.5),
+    s("principal-engineer", "Mode: review 11 round=1/3", T("19:50"), undefined, { kind: "none" }),
+  ]), command: "work-backend" };
+
+  it("is empty when nothing is running", () => {
+    expect(currentRuns(input())).toEqual([]);
+  });
+
+  it("says who is doing what, for how long, and what the run has done so far", () => {
+    const [r, ...rest] = currentRuns(input({ runs: [liveRun, ...RUNS] }));
+    expect(rest).toEqual([]);
+    expect(r).toMatchObject({ runId: liveRun.id, what: "backend's work run", href: `/runs/${liveRun.id}`, costUsd: 1.5 });
+    expect(r!.live).toEqual([
+      expect.objectContaining({ role: "principal", doing: "reviewing #11 (round 1 of 3)", startedAt: T("19:50"), limitMs: 90 * 60_000 }),
+    ]);
+    expect(r!.done).toEqual([expect.objectContaining({ role: "backend", text: "opened #11", at: T("19:50"), failed: false })]);
+  });
+
+  it("drops a session past the time limit, or one a later run superseded", () => {
+    const old = run("2026-11-28/150000-work-web", T("15:00"), [s("web-engineer", "Mode: work", T("15:00"), undefined, { kind: "none" })]);
+    expect(currentRuns(input({ runs: [old, ...RUNS] }))).toEqual([]);
+    const killed = run("2026-11-28/194000-work-web", T("19:40"), [s("web-engineer", "Mode: work", T("19:40"), undefined, { kind: "none" })]);
+    expect(currentRuns(input({ runs: [killed, liveRun] })).map((x) => x.runId)).toEqual([liveRun.id]);
+    expect(agentCards(input({ runs: [killed, liveRun] })).find((x) => x.role === "web")!.status).not.toMatch(/^Working now/);
+  });
+
+  it("is not superseded by a later run that never got the lock", () => {
+    const skipped = run("2026-11-28/195800-work-web", T("19:58"), [], [{ at: T("19:58"), kind: "lock-skip", text: "another run still holds the lock" }]);
+    expect(currentRuns(input({ runs: [skipped, liveRun] })).map((x) => x.runId)).toEqual([liveRun.id]);
   });
 });
 

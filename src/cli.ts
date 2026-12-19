@@ -16,7 +16,7 @@ import { fetchGhData } from "./dashboard/ghdata.js";
 import { GitHubPrClient } from "./dashboard/prclient.js";
 import { GitRef } from "./dashboard/project.js";
 import { WayfinderRunSource } from "./dashboard/runs.js";
-import { serveDashboard, type DashboardOptions } from "./dashboard/server.js";
+import { createDashboard, createMultiDashboard, listen, parseListen, type DashboardOptions, type NamedProject } from "./dashboard/server.js";
 import { appManifest, defaultAppName, manifestFormHtml, manifestPostUrl, saveAppCredentials, type AppConversion, type AppOwner } from "./app.js";
 import { checkProject } from "./check.js";
 import { planService, runService } from "./daemon.js";
@@ -47,10 +47,14 @@ commands:
            create crew's GitHub App (manifest flow); saves its key under --dir
   app check
            the config's App is installed on every repo, with exactly crew's permissions
-  serve [--port 4177] [--ref <ref>] [--runs <dir>] [--runs-layout wayfinder] [--open-prs]
-           the dashboard on 127.0.0.1 (design 02); reads config at the default branch.
+  serve [--port 4177 | --listen <host:port>] [--ref <ref>] [--runs <dir>] [--runs-layout wayfinder] [--open-prs]
+           the dashboard, on 127.0.0.1 unless --listen says otherwise (design 02); reads config
+           at the default branch. It has no login: listen elsewhere only on a network you trust.
            --open-prs: a proposal (config edit, backlog move) opens a real PR under your gh login;
            without it, proposals are only recorded
+  serve --service [--config <service.yaml>] [--port 4177 | --listen <host:port>] [--open-prs]
+           one dashboard for every project crew service runs, each under /p/<name>/, read from
+           the service's own clones (which it keeps fetched) and its runs
   service [--config <service.yaml>] [--plan]
            run every listed project's team on the schedule in its crew.yaml (design 03);
            --plan prints each project's next runs and starts nothing.
@@ -219,40 +223,101 @@ async function cmdAppCreate(opts: { name?: string; org?: string; port: string; d
   });
 }
 
+/** A `fetchGh` for one project: one App login per config, not one per page load; tokens refresh themselves. */
+function ghFetcher(): DashboardOptions["fetchGh"] {
+  let gh: { config: Config; access: Promise<GitHubAccess> } | undefined;
+  return async (config, now) => {
+    if (!gh || gh.config !== config) gh = { config, access: access(config) };
+    try {
+      return await fetchGhData(await gh.access, config, now);
+    } catch (e) {
+      gh = undefined;
+      throw e;
+    }
+  };
+}
+
+/** Where `crew serve` listens: `--listen host:port`, else `--port` on 127.0.0.1. */
+function serveAddress(listenSpec: string | undefined, portSpec: string | undefined): { host: string; port: number } {
+  if (listenSpec !== undefined && portSpec !== undefined) fail("give --listen or --port, not both");
+  if (listenSpec !== undefined) return parseListen(listenSpec) ?? fail(`--listen ${listenSpec}: not host:port`);
+  const port = Number(portSpec ?? "4177");
+  if (!Number.isInteger(port) || port < 1 || port > 65535) fail(`--port ${portSpec}: not a port`);
+  return { host: "127.0.0.1", port };
+}
+
+const isLoopback = (host: string) => /^(127\.\d+\.\d+\.\d+|::1|localhost)$/i.test(host);
+
+/** Say where the dashboard is, and how to reach it. */
+function announce(host: string, port: number, openPrs: boolean): void {
+  const shown = host.includes(":") ? `[${host}]` : host;
+  if (isLoopback(host)) {
+    console.log(`crew dashboard on http://${shown}:${port}/ (loopback only)`);
+    console.log(`from another machine: ssh -N -L ${port}:127.0.0.1:${port} <this host>, then open http://localhost:${port}/`);
+  } else {
+    console.log(`crew dashboard on http://${shown}:${port}/`);
+    console.log(`WARNING: the dashboard has no login; anyone who can reach ${shown}:${port} can read it${openPrs ? " and open pull requests as your gh login" : ""}`);
+  }
+  console.log(openPrs ? "proposals open real pull requests, as your gh login" : "proposals are recorded, not sent (--open-prs sends them)");
+}
+
+/** Read GitHub as the operator for proposals, once, so a missing login fails at startup. */
+function prClientFor(openPrs: boolean): DashboardOptions["prClient"] {
+  if (!openPrs) return undefined;
+  const octokit = operatorOctokit();
+  return () => new GitHubPrClient((route, params) => octokit.request(route, params));
+}
+
 /**
- * `crew serve`: the dashboard (design 02) on 127.0.0.1 only. Config and
- * prompts are read at the control repo's default branch; a `--config`
- * outside the repo is dev mode. Never writes the repo; writes GitHub only
- * with `--open-prs`, and then only a proposal's branch and pull request, as
- * the operator's own login (design 02), never as the agents' App.
+ * `crew serve`: the dashboard (design 02), on 127.0.0.1 unless `--listen`
+ * says otherwise. Config and prompts are read at the control repo's default
+ * branch; a `--config` outside the repo is dev mode. Never writes the repo;
+ * writes GitHub only with `--open-prs`, and then only a proposal's branch and
+ * pull request, as the operator's own login (design 02), never as the agents'
+ * App.
+ *
+ * With `--service`, every project in the service's config (`--config`, as
+ * for `crew service`), each under `/p/<name>/`: read from the service's own
+ * clone, which the service fetches, and the service's runs.
  */
-async function cmdServe(opts: { root: string; port: string; runs: string; layout: string; config?: string; ref?: string; openPrs: boolean }): Promise<number> {
-  const port = Number(opts.port);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) fail(`--port ${opts.port}: not a port`);
+async function cmdServe(opts: {
+  root: string;
+  port?: string;
+  listen?: string;
+  runs: string;
+  layout: string;
+  config?: string;
+  ref?: string;
+  openPrs: boolean;
+  service: boolean;
+}): Promise<number> {
+  const { host, port } = serveAddress(opts.listen, opts.port);
+  const hosts = isLoopback(host) ? undefined : [host];
+  const prClient = prClientFor(opts.openPrs);
+  const log = (line: string) => process.stderr.write(`crew serve: ${line}\n`);
+
+  if (opts.service) {
+    const path = serviceConfigPath(opts.config);
+    const r = parseServiceConfig(readFileSync(path, "utf8"), homedir());
+    if (!r.ok) fail(`${path} is invalid:\n${r.errors.map((e) => `  ${e}`).join("\n")}`);
+    const projects: NamedProject[] = r.config.projects.map((p) => {
+      const options: NamedProject["options"] = { root: p.checkout, runs: new WayfinderRunSource(join(p.stateDir, "runs")), fetchGh: ghFetcher() };
+      if (p.ref) options.ref = p.ref;
+      if (p.config) options.configPath = p.config;
+      if (prClient) options.prClient = prClient;
+      return { name: p.name, options };
+    });
+    await listen(createMultiDashboard(projects, hosts ? { hosts, log } : { log }), port, host);
+    announce(host, port, opts.openPrs);
+    console.log(`projects from ${path}: ${projects.map((p) => p.name).join(", ")}`);
+    return new Promise(() => {});
+  }
+
   if (opts.layout !== "wayfinder") fail(`--runs-layout ${opts.layout}: only "wayfinder" exists so far`);
   const ref = opts.ref ?? GitRef.defaultRef(opts.root);
-  let gh: { config: Config; access: Promise<GitHubAccess> } | undefined;
-  const dash: DashboardOptions = {
-    root: opts.root,
-    ref,
-    runs: new WayfinderRunSource(resolve(opts.runs)),
-    fetchGh: async (config, now) => {
-      // One App login per config, not one per page load; tokens refresh themselves.
-      if (!gh || gh.config !== config) gh = { config, access: access(config) };
-      try {
-        return await fetchGhData(await gh.access, config, now);
-      } catch (e) {
-        gh = undefined;
-        throw e;
-      }
-    },
-    log: (line) => process.stderr.write(`crew serve: ${line}\n`),
-  };
-  if (opts.openPrs) {
-    // Read once, here, so a missing login fails at startup rather than on the first proposal.
-    const octokit = operatorOctokit();
-    dash.prClient = () => new GitHubPrClient((route, params) => octokit.request(route, params));
-  }
+  const dash: DashboardOptions = { root: opts.root, ref, runs: new WayfinderRunSource(resolve(opts.runs)), fetchGh: ghFetcher(), log };
+  if (hosts) dash.hosts = hosts;
+  if (prClient) dash.prClient = prClient;
   if (opts.config !== undefined) {
     const abs = resolve(opts.config);
     const rel = relative(opts.root, abs);
@@ -260,18 +325,23 @@ async function cmdServe(opts: { root: string; port: string; runs: string; layout
     if (rel && !rel.startsWith("..") && !isAbsolute(rel)) dash.configPath = rel.split(sep).join("/");
     else dash.externalConfig = abs;
   }
-  await serveDashboard(dash, port);
-  console.log(`crew dashboard on http://127.0.0.1:${port}/ (loopback only), reading ${ref} of ${opts.root}`);
+  await listen(createDashboard(dash), port, host);
+  announce(host, port, opts.openPrs);
+  console.log(`reading ${ref} of ${opts.root}`);
   if (dash.externalConfig) console.log(`dev mode: config from ${dash.externalConfig}`);
-  console.log(opts.openPrs ? "proposals open real pull requests, as your gh login" : "proposals are recorded, not sent (--open-prs sends them)");
-  console.log(`from another machine: ssh -N -L ${port}:127.0.0.1:${port} <this host>, then open http://localhost:${port}/`);
   return new Promise(() => {});
+}
+
+/** `crew service`'s config: `--config`, else `$XDG_CONFIG_HOME/crew/service.yaml`. Fails if it is missing. */
+function serviceConfigPath(configPath: string | undefined): string {
+  const path = resolve(configPath ?? join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "crew", "service.yaml"));
+  if (!existsSync(path)) fail(`no service config at ${path}`);
+  return path;
 }
 
 /** `crew service`: run the listed projects' teams, or with `--plan`, show what it would run. */
 async function cmdService(configPath: string | undefined, plan: boolean): Promise<number> {
-  const path = resolve(configPath ?? join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "crew", "service.yaml"));
-  if (!existsSync(path)) fail(`no service config at ${path}`);
+  const path = serviceConfigPath(configPath);
   const r = parseServiceConfig(readFileSync(path, "utf8"), homedir());
   if (!r.ok) fail(`${path} is invalid:\n${r.errors.map((e) => `  ${e}`).join("\n")}`);
   if (plan) return planService(r.config, new Date());
@@ -300,6 +370,8 @@ async function main(argv: string[]): Promise<number> {
       "runs-layout": { type: "string", default: "wayfinder" },
       plan: { type: "boolean", default: false },
       "open-prs": { type: "boolean", default: false },
+      service: { type: "boolean", default: false },
+      listen: { type: "string" },
       help: { type: "boolean", short: "h" },
     },
   });
@@ -339,10 +411,12 @@ async function main(argv: string[]): Promise<number> {
   if (cmd === "serve") {
     return cmdServe({
       root,
-      port: values.port ?? "4177",
       runs: values.runs,
       layout: values["runs-layout"],
       openPrs: values["open-prs"],
+      service: values.service,
+      ...(values.port !== undefined && { port: values.port }),
+      ...(values.listen !== undefined && { listen: values.listen }),
       ...(values.config !== undefined && { config: values.config }),
       ...(values.ref !== undefined && { ref: values.ref }),
     });

@@ -34,3 +34,10 @@ describe("visit", () => {
     expect(visit(`${VISIT_COOKIE}=99999999999999999.1`, now).since).toBeNull();
   });
 });
+
+describe("visit's cookie path", () => {
+  it("is / by default, and a project's prefix when given one", () => {
+    expect(visit(undefined, t("2026-11-28T20:00:00Z")).setCookie).toContain("; Path=/;");
+    expect(visit(undefined, t("2026-11-28T20:00:00Z"), "/p/app/").setCookie).toContain("; Path=/p/app/;");
+  });
+});

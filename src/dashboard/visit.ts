@@ -21,8 +21,12 @@ export interface Visit {
   setCookie: string;
 }
 
-/** Read the `Cookie` header and decide this request's "since" and the new cookie. */
-export function visit(cookieHeader: string | undefined, now: Date): Visit {
+/**
+ * Read the `Cookie` header and decide this request's "since" and the new
+ * cookie, scoped to `path` (a project's prefix, when one server shows
+ * several), so each project keeps its own last visit.
+ */
+export function visit(cookieHeader: string | undefined, now: Date, path = "/"): Visit {
   const t = now.getTime();
   let seen = 0;
   let last = 0;
@@ -42,6 +46,6 @@ export function visit(cookieHeader: string | undefined, now: Date): Visit {
   if (last && t - last > SESSION_GAP_MS) seen = last;
   return {
     since: seen ? new Date(seen) : null,
-    setCookie: `${VISIT_COOKIE}=${seen}.${t}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Strict`,
+    setCookie: `${VISIT_COOKIE}=${seen}.${t}; Path=${path}; Max-Age=31536000; HttpOnly; SameSite=Strict`,
   };
 }

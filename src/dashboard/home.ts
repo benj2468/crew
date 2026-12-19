@@ -1,17 +1,18 @@
 /**
  * The two pages built around the manager's questions.
  *
- * Home answers, in order: what needs me right now, what is each agent doing
- * and is it OK, and what happened since I last looked. The role page answers
+ * Home answers, in order: what needs me right now (and, beside it, what is
+ * running right now), what is each agent doing and is it OK, and what
+ * happened since I last looked. The role page answers
  * "how is this agent doing, and what should I change?", with config and the
  * full prompt after that. Everything else is a drill-down link away.
  */
 import type { Config, PromptFile } from "../config.js";
 import type { PrStatus } from "../status.js";
 import type { LogRecord } from "./ghdata.js";
-import { describeCron, modelName, relTime, stateWords } from "./humanize.js";
+import { describeCron, duration, modelName, relTime, stateWords } from "./humanize.js";
 import { html, type SafeHtml } from "./html.js";
-import type { AgentCard, AttentionItem, AttentionKind, ConfigNotes, FeedItem, Insight, WeekSummary } from "./overview.js";
+import type { AgentCard, AttentionItem, AttentionKind, ConfigNotes, CurrentRun, FeedItem, Insight, WeekSummary } from "./overview.js";
 import type { SessionRef } from "./stats.js";
 import { freshness, inlineText, prLink, resultTag, runLink, usd, when, type GhState } from "./ui.js";
 
@@ -34,6 +35,8 @@ export interface HomeData {
   config: Config;
   now: Date;
   attention: AttentionItem[];
+  /** The runs going on now, newest first. */
+  running: CurrentRun[];
   cards: AgentCard[];
   feed: FeedItem[];
   /** The start of the feed: the end of the last visit, or null for "the last 24 hours". */
@@ -57,6 +60,73 @@ function attentionList(config: Config, items: readonly AttentionItem[], now: Dat
 ${i.detail ? html`<details><summary>More</summary><p>${i.detail}</p></details>` : ""}
 </li>`,
   )}</ol></section>`;
+}
+
+const roleOrAgent = (role: string | null, agent: string) =>
+  role ? html`<a href="/roles/${encodeURIComponent(role)}">${role}</a>` : agent;
+
+function currentRun(config: Config, r: CurrentRun, now: Date): SafeHtml {
+  return html`<article class="run-now">
+<p class="what"><a href="${r.href}">${r.what}</a>, started ${when(r.startedAt, now)}</p>
+${r.live.map((s) => {
+    const elapsed = now.getTime() - Date.parse(s.startedAt);
+    const late = elapsed > 0.8 * s.limitMs;
+    return html`<p class="doing"><span class="pulse" aria-hidden="true"></span>${roleOrAgent(s.role, s.agent)} is ${inlineText(config, s.doing)}</p>
+<p class="meta${late ? " late" : ""}">${s.model}, ${duration(elapsed)} in, of a ${duration(s.limitMs)} limit. <a href="${s.href}">${s.href === r.href ? "The run so far" : "Transcript so far"}</a></p>`;
+  })}
+${r.done.length ? html`<ol class="so-far">${r.done.map(
+    (d) => html`<li${d.failed ? html` class="bad"` : ""}>${roleOrAgent(d.role, d.agent)} ${inlineText(config, d.text)} <a class="quiet" href="${d.href}">${when(d.at, now)}</a></li>`,
+  )}</ol>` : ""}
+${r.costUsd ? html`<p class="cost">${usd(r.costUsd)} so far</p>` : ""}
+</article>`;
+}
+
+/** The next scheduled run, ignoring agents whose timers are not keeping their schedule. */
+function nextUp(cards: readonly AgentCard[]): AgentCard | null {
+  const due = cards.filter((c) => c.nextRun && !c.overdue).sort((a, b) => a.nextRun!.getTime() - b.nextRun!.getTime());
+  return due[0] ?? null;
+}
+
+function runningNow(config: Config, runs: readonly CurrentRun[], cards: readonly AgentCard[], now: Date): SafeHtml {
+  const next = nextUp(cards);
+  return html`<section class="running" aria-labelledby="running-h"><h2 id="running-h">Running now</h2>
+${runs.length ? runs.map((r) => currentRun(config, r, now)) : html`<p class="idle">Nothing is running.</p>`}
+${next
+    ? html`<p class="quiet next">Next: <a href="/roles/${encodeURIComponent(next.role)}">${next.role}</a> <time datetime="${next.nextRun!.toISOString()}" title="${next.schedule ?? ""}">${relTime(next.nextRun!, now)}</time>.</p>`
+    : runs.length ? "" : html`<p class="quiet next">No runs are scheduled.</p>`}
+</section>`;
+}
+
+/** Inputs for {@link projectsPage}: one per project, as the server summarised it. */
+export interface ProjectListing {
+  name: string;
+  href: string;
+  project?: string;
+  running: CurrentRun[];
+  error?: string;
+}
+
+/** `/` on a server of several projects: each project, and what it is running now. A whole document. */
+export function projectsPage(list: readonly ProjectListing[], now: Date, refreshSeconds: number): SafeHtml {
+  const row = (p: ProjectListing) => {
+    const live = p.running.flatMap((r) => r.live);
+    return html`<li class="project">
+<h2><a href="${p.href}">${p.project ?? p.name}</a>${p.project && p.project !== p.name ? html` <span class="sub">${p.name}</span>` : ""}</h2>
+${p.error
+      ? html`<p class="bad">${p.error}</p>`
+      : live.length
+        ? live.map((s) => html`<p class="doing"><span class="pulse" aria-hidden="true"></span>${s.role ?? s.agent} is ${s.doing}, started ${when(s.startedAt, now)}</p>`)
+        : html`<p class="quiet">Nothing running.</p>`}
+</li>`;
+  };
+  return html`<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="refresh" content="${refreshSeconds}">
+<title>Projects – crew</title><link rel="stylesheet" href="/static/style.css"></head>
+<body><header class="top"><a class="brand" href="/">crew<span> projects</span></a></header>
+<main><h1>Projects</h1><ul class="projects">${list.map(row)}</ul></main>
+<footer class="foot"><p>This page reloads itself every minute.</p></footer></body></html>
+`;
 }
 
 /** An agent's own log entry, in its own voice. */
@@ -115,7 +185,8 @@ ${items.length ? html`<ul class="events">${first.map(row)}</ul>${rest.length ? h
 /** `/`: what needs the manager, the team, and what changed. */
 export function homePage(d: HomeData): SafeHtml {
   return html`${freshness(d.gh, d.now) ?? ""}
-${attentionList(d.config, d.attention, d.now)}
+<div class="home-top">${attentionList(d.config, d.attention, d.now)}
+${runningNow(d.config, d.running, d.cards, d.now)}</div>
 <section class="team" aria-labelledby="team-h"><h2 id="team-h">The team</h2>
 <div class="agents">${d.cards.map((c) => agentCard(d.config, c, d.now))}</div></section>
 ${feedList(d.feed, d.since, d.now)}

@@ -16,10 +16,10 @@ import { parseConfig, promptFiles, type Config } from "../config.js";
 import { checkPost, checkRequest, newCsrfToken } from "./csrf.js";
 import { parseRoleForm, roleEditFrom, type RoleEdit } from "./edit.js";
 import type { GhData } from "./ghdata.js";
-import { homePage, rolePage } from "./home.js";
+import { homePage, projectsPage, rolePage, type ProjectListing } from "./home.js";
 import { raw, type SafeHtml } from "./html.js";
 import { lanesView } from "./lanesview.js";
-import { agentCards, buildAttention, buildFeed, configNotes, roleReport, type DiskSpace, type OverviewInput } from "./overview.js";
+import { agentCards, buildAttention, buildFeed, configNotes, currentRuns, roleReport, type DiskSpace, type OverviewInput } from "./overview.js";
 
 /**
  * Free space on the filesystem holding `path` (the control repo's checkout,
@@ -59,12 +59,19 @@ import { parseTranscript } from "./transcript.js";
 import { errorBody, layout, type Chrome, type GhState } from "./ui.js";
 import { visit } from "./visit.js";
 
-/** How `crew serve` was asked to run. */
+/** How `crew serve` was asked to run one project. */
 export interface DashboardOptions {
   /** The control repo's checkout. */
   root: string;
-  /** The ref config and prompts are read at, e.g. `origin/main`. */
-  ref: string;
+  /** The ref config and prompts are read at, e.g. `origin/main`. Absent: the checkout's default branch, looked up on each load. */
+  ref?: string;
+  /**
+   * The path prefix this project's pages live under (`/p/app`), when one
+   * server shows several projects; empty or absent for a server of one.
+   */
+  base?: string;
+  /** Hosts, besides loopback names, a request may name (`--listen` on another address). */
+  hosts?: readonly string[];
   /** Dev mode: a config file outside the control repo. */
   externalConfig?: string;
   /** Otherwise, the config's path in the control repo, if `--config` named one inside it. */
@@ -106,24 +113,82 @@ class HttpError extends Error {
   }
 }
 
-/** Create (not start) the dashboard server. */
-export function createDashboard(opts: DashboardOptions): Server {
+const headers = (type: string) => ({
+  "content-type": type,
+  "cache-control": "no-store",
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "no-referrer",
+  "x-frame-options": "DENY",
+  // Scripts only from this server (the backlog board's), never inline: text an
+  // agent or a stranger wrote that slipped past escaping still cannot run.
+  "content-security-policy":
+    "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+});
+
+const send = (res: ServerResponse, code: number, body: string, type = "text/html; charset=utf-8", extra: Record<string, string> = {}) => {
+  res.writeHead(code, { ...headers(type), ...extra });
+  res.end(body);
+};
+
+const readBody = (req: IncomingMessage) =>
+  new Promise<URLSearchParams>((resolve, reject) => {
+    const type = (req.headers["content-type"] ?? "").split(";")[0]!.trim();
+    if (type !== "application/x-www-form-urlencoded") return reject(new HttpError(415, "forms only"));
+    let size = 0;
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => {
+      size += c.length;
+      if (size > MAX_BODY) {
+        reject(new HttpError(413, "body too large"));
+        req.destroy();
+      } else chunks.push(c);
+    });
+    req.on("end", () => resolve(new URLSearchParams(Buffer.concat(chunks).toString("utf8"))));
+    req.on("error", reject);
+  });
+
+/**
+ * Put a project's prefix on the root-relative links of a page written for a
+ * server of one project: `href`, `action` and `data-src` values that start
+ * with `/`, except the shared `/static/` files and links already under `/p/`.
+ * (`data-propose` is the board's.) Text from elsewhere cannot fake a link here, since {@link html} escapes
+ * every `"` it is given.
+ */
+export function rebase(page: string, base: string): string {
+  if (!base) return page;
+  return page.replace(/\b(href|action|data-src|data-propose)="\/(?!static\/|p\/)/g, `$1="${base}/`);
+}
+
+/** One project as the projects page lists it. */
+export type ProjectSummary = ProjectListing;
+
+/** One project's pages. A server shows one of these, or several under `/p/<name>/`. */
+interface ProjectApp {
+  /** Answer a request; `path` has had the project's prefix taken off. */
+  handle(req: IncomingMessage, res: ServerResponse, path: string, url: URL): Promise<void>;
+  /** The project's name and what it is running, for the projects page. */
+  summary(name: string, now: Date): Promise<ProjectSummary>;
+}
+
+function projectApp(opts: DashboardOptions): ProjectApp {
   const csrf = newCsrfToken();
-  const git = new GitRef(opts.root, opts.ref);
+  const base = opts.base ?? "";
   const proposals: RecordedProposal[] = [];
   let cache: { key: string; loaded: Loaded } | undefined;
   let gh: { key: string; state: GhState; inflight?: Promise<void> } | undefined;
 
   const load = (): Loaded => {
+    // The ref is looked up on each load, so a clone the service makes after we start is picked up.
+    const git = new GitRef(opts.root, opts.ref ?? GitRef.defaultRef(opts.root));
     const info = git.info();
     const externalText = opts.externalConfig ? readFileSync(opts.externalConfig, "utf8") : "";
-    const key = `${info.sha}\0${externalText}`;
+    const key = `${info.ref}\0${info.sha}\0${externalText}`;
     if (cache?.key === key) return cache.loaded;
-    cache = { key, loaded: loadAt(info, externalText) };
+    cache = { key, loaded: loadAt(git, info, externalText) };
     return cache.loaded;
   };
 
-  const loadAt = (info: RefInfo, externalText: string): Loaded => {
+  const loadAt = (git: GitRef, info: RefInfo, externalText: string): Loaded => {
     let configText: string | null;
     let configPath: string | null;
     if (opts.externalConfig) {
@@ -179,56 +244,12 @@ export function createDashboard(opts: DashboardOptions): Server {
     return g.state;
   };
 
-  const headers = (type: string) => ({
-    "content-type": type,
-    "cache-control": "no-store",
-    "x-content-type-options": "nosniff",
-    "referrer-policy": "no-referrer",
-    "x-frame-options": "DENY",
-    // Scripts only from this server (the backlog board's), never inline: text an
-    // agent or a stranger wrote that slipped past escaping still cannot run.
-    "content-security-policy":
-      "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
-  });
-
-  const send = (res: ServerResponse, code: number, body: string, type = "text/html; charset=utf-8", extra: Record<string, string> = {}) => {
-    res.writeHead(code, { ...headers(type), ...extra });
-    res.end(body);
-  };
-
-  const readBody = (req: IncomingMessage) =>
-    new Promise<URLSearchParams>((resolve, reject) => {
-      const type = (req.headers["content-type"] ?? "").split(";")[0]!.trim();
-      if (type !== "application/x-www-form-urlencoded") return reject(new HttpError(415, "forms only"));
-      let size = 0;
-      const chunks: Buffer[] = [];
-      req.on("data", (c: Buffer) => {
-        size += c.length;
-        if (size > MAX_BODY) {
-          reject(new HttpError(413, "body too large"));
-          req.destroy();
-        } else chunks.push(c);
-      });
-      req.on("end", () => resolve(new URLSearchParams(Buffer.concat(chunks).toString("utf8"))));
-      req.on("error", reject);
-    });
-
-  const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    const url = new URL(req.url ?? "/", "http://localhost");
-    const path = url.pathname;
+  const handle = async (req: IncomingMessage, res: ServerResponse, path: string, url: URL): Promise<void> => {
     const method = req.method ?? "GET";
-
-    const hostCheck = checkRequest(req.headers);
-    if (!hostCheck.ok) return send(res, 421, hostCheck.reason, "text/plain; charset=utf-8");
-
-    if (path === "/static/style.css" && method === "GET") return send(res, 200, STYLE, "text/css; charset=utf-8");
-    if (path === "/static/board.js" && method === "GET") return send(res, 200, BOARD_JS, "text/javascript; charset=utf-8");
-    if (method !== "GET" && method !== "POST") throw new HttpError(405, "method not allowed");
-
     let form: URLSearchParams | undefined;
     if (method === "POST") {
       form = await readBody(req);
-      const c = checkPost(req.headers, form.get("_csrf"), csrf);
+      const c = checkPost(req.headers, form.get("_csrf"), csrf, opts.hosts);
       if (!c.ok) throw new HttpError(403, c.reason);
     }
 
@@ -237,6 +258,7 @@ export function createDashboard(opts: DashboardOptions): Server {
     const chromeFor = (state: GhState, refresh?: number, wide?: boolean): Chrome => {
       const c: Chrome = { project: l.ok ? l.snap.config.project : "?", ref: l.info, csrf, now, gh: state };
       if (opts.externalConfig) c.externalConfig = opts.externalConfig;
+      if (base) c.allProjects = true;
       if (refresh) c.refreshSeconds = refresh;
       if (wide) c.wide = true;
       return c;
@@ -249,7 +271,8 @@ export function createDashboard(opts: DashboardOptions): Server {
       o: { code?: number; refresh?: number; cookie?: string; wide?: boolean } = {},
     ) => {
       const extra: Record<string, string> = o.cookie ? { "set-cookie": o.cookie } : {};
-      send(res, o.code ?? 200, layout(chromeFor(state, o.refresh, o.wide), title, active, typeof body === "string" ? raw(body) : body).value, "text/html; charset=utf-8", extra);
+      const doc = layout(chromeFor(state, o.refresh, o.wide), title, active, typeof body === "string" ? raw(body) : body).value;
+      send(res, o.code ?? 200, rebase(doc, base), "text/html; charset=utf-8", extra);
     };
 
     if (!l.ok) return page("Config invalid", "", errorBody(`The config at ${l.info.ref} does not parse:`, l.errors), {}, { code: 500 });
@@ -269,12 +292,13 @@ export function createDashboard(opts: DashboardOptions): Server {
 
     if (path === "/" && method === "GET") {
       const { input, state } = await overview(url.searchParams.get("refresh") === "1");
-      const v = visit(req.headers.cookie, now);
+      const v = visit(req.headers.cookie, now, `${base}/`);
       const since = v.since ?? new Date(now.getTime() - 86_400_000);
       const body = homePage({
         config,
         now,
         attention: buildAttention(input),
+        running: currentRuns(input),
         cards: agentCards(input),
         feed: buildFeed(input, since),
         since: v.since,
@@ -333,7 +357,7 @@ export function createDashboard(opts: DashboardOptions): Server {
     /** {@link submit}, then send the browser to the proposal. */
     const propose = async (proposal: Proposal): Promise<void> => {
       const r = await submit(proposal);
-      res.writeHead(303, { location: `/proposals/${r.n}` }).end();
+      res.writeHead(303, { location: `${base}/proposals/${r.n}` }).end();
     };
     const json = (code: number, value: unknown) => send(res, code, JSON.stringify(value), "application/json; charset=utf-8");
 
@@ -381,7 +405,7 @@ export function createDashboard(opts: DashboardOptions): Server {
       } catch (e) {
         return json(e instanceof HttpError ? e.status : 500, { ok: false, errors: [e instanceof Error ? e.message : String(e)] });
       }
-      return json(200, { ok: true, sent: r.sent, proposal: `/proposals/${r.n}`, url: r.submitted.url, number: r.submitted.number, title: r.proposal.title });
+      return json(200, { ok: true, sent: r.sent, proposal: `${base}/proposals/${r.n}`, url: r.submitted.url, number: r.submitted.number, title: r.proposal.title });
     }
 
     if (path === "/proposals" && method === "GET") return page("Proposals", "", proposalsPage(proposals, now));
@@ -430,26 +454,110 @@ export function createDashboard(opts: DashboardOptions): Server {
     throw new HttpError(404, "not found");
   };
 
+  const summary = async (name: string, now: Date): Promise<ProjectSummary> => {
+    const s: ProjectSummary = { name, href: `${base}/`, running: [] };
+    let l: Loaded;
+    try {
+      l = load();
+    } catch {
+      return { ...s, error: `nothing to read at ${opts.root} yet (the service clones it on its first start)` };
+    }
+    if (!l.ok) return { ...s, error: `its config does not parse at ${l.info.ref}` };
+    const runs = await opts.runs.listRuns();
+    return { ...s, project: l.snap.config.project, running: currentRuns({ config: l.snap.config, now, runs, problems: [] }) };
+  };
+
+  return { handle, summary };
+}
+
+/** The request line logged, and a thrown error turned into a plain-text answer. */
+function serverFor(log: (line: string) => void, hosts: readonly string[] | undefined, route: (req: IncomingMessage, res: ServerResponse, url: URL) => Promise<void>): Server {
   return createServer((req, res) => {
     const started = Date.now();
-    res.on("finish", () => opts.log(`${req.method} ${(req.url ?? "").split("?")[0]} ${res.statusCode} ${Date.now() - started}ms`));
-    handle(req, res).catch((e: unknown) => {
+    res.on("finish", () => log(`${req.method} ${(req.url ?? "").split("?")[0]} ${res.statusCode} ${Date.now() - started}ms`));
+    const go = async () => {
+      const url = new URL(req.url ?? "/", "http://localhost");
+      const method = req.method ?? "GET";
+      const hostCheck = checkRequest(req.headers, hosts);
+      if (!hostCheck.ok) return send(res, 421, hostCheck.reason, "text/plain; charset=utf-8");
+      if (url.pathname === "/static/style.css" && method === "GET") return send(res, 200, STYLE, "text/css; charset=utf-8");
+      if (url.pathname === "/static/board.js" && method === "GET") return send(res, 200, BOARD_JS, "text/javascript; charset=utf-8");
+      if (method !== "GET" && method !== "POST") throw new HttpError(405, "method not allowed");
+      return route(req, res, url);
+    };
+    go().catch((e: unknown) => {
       const code = e instanceof HttpError ? e.status : 500;
       const message = e instanceof Error ? e.message : String(e);
-      if (code === 500) opts.log(`error: ${message}`);
+      if (code === 500) log(`error: ${message}`);
       if (res.headersSent) return res.destroy();
       send(res, code, `${code}: ${message}`, "text/plain; charset=utf-8");
     });
   });
 }
 
-/** Start the dashboard on 127.0.0.1:`port`. Resolves once it is listening. */
-export function serveDashboard(opts: DashboardOptions, port: number): Promise<Server> {
-  const server = createDashboard(opts);
+/** Create (not start) the dashboard server for one project. */
+export function createDashboard(opts: DashboardOptions): Server {
+  const app = projectApp({ ...opts, base: "" });
+  return serverFor(opts.log, opts.hosts, (req, res, url) => app.handle(req, res, url.pathname, url));
+}
+
+/** One project of a server that shows several, by its service name. */
+export interface NamedProject {
+  /** The service's name for it: its path is `/p/<name>/`. */
+  name: string;
+  options: Omit<DashboardOptions, "base" | "hosts" | "log">;
+}
+
+/**
+ * Create (not start) a server for several projects: each one's pages under
+ * `/p/<name>/`, and at `/` the list of projects with what each is running.
+ */
+export function createMultiDashboard(projects: readonly NamedProject[], o: { hosts?: readonly string[]; log: (line: string) => void }): Server {
+  const apps = new Map(
+    projects.map((p) => {
+      const opts: DashboardOptions = { ...p.options, base: `/p/${p.name}`, log: (line) => o.log(`${p.name}: ${line}`) };
+      if (o.hosts) opts.hosts = o.hosts;
+      return [p.name, projectApp(opts)] as const;
+    }),
+  );
+  return serverFor(o.log, o.hosts, async (req, res, url) => {
+    const path = url.pathname;
+    if (path === "/" || path === "/p" || path === "/p/") {
+      if (req.method !== "GET") throw new HttpError(405, "method not allowed");
+      const now = new Date();
+      const list = await Promise.all([...apps].map(([name, app]) => app.summary(name, now)));
+      return send(res, 200, projectsPage(list, now, HOME_REFRESH_S).value);
+    }
+    const m = /^\/p\/([^/]+)(\/.*)?$/.exec(path);
+    const app = m ? apps.get(decodeURIComponent(m[1]!)) : undefined;
+    if (!m || !app) throw new HttpError(404, "no such project");
+    // `/p/app` → `/p/app/`, so the project's relative paths line up.
+    if (m[2] === undefined) return void res.writeHead(308, { location: `${path}/${url.search}` }).end();
+    return app.handle(req, res, m[2], url);
+  });
+}
+
+/** A `--listen` value: `host:port`, `[v6]:port`, or a bare port on 127.0.0.1. */
+export function parseListen(spec: string): { host: string; port: number } | null {
+  const m = /^(?:(\[[0-9a-fA-F:.]+\]|[^:[\]]+):)?(\d{1,5})$/.exec(spec.trim());
+  if (!m) return null;
+  const port = Number(m[2]);
+  if (port < 1 || port > 65535) return null;
+  const host = (m[1] ?? "127.0.0.1").replace(/^\[(.*)\]$/, "$1");
+  return { host, port };
+}
+
+/** Start `server` on `host:port` (default 127.0.0.1). Resolves once it is listening. */
+export function listen(server: Server, port: number, host = "127.0.0.1"): Promise<Server> {
   return new Promise((resolve, reject) => {
     server.once("error", reject);
-    server.listen(port, "127.0.0.1", () => resolve(server));
+    server.listen(port, host, () => resolve(server));
   });
+}
+
+/** Start the dashboard on 127.0.0.1:`port`. Resolves once it is listening. */
+export function serveDashboard(opts: DashboardOptions, port: number): Promise<Server> {
+  return listen(createDashboard(opts), port);
 }
 
 function blankEdit(config: Config): RoleEdit {
