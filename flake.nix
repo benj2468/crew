@@ -20,7 +20,8 @@
         default = (pkgs.extend self.overlays.default).crew;
       });
 
-      # services.crew: a project's agent team on systemd user timers. See nix/module.nix.
+      # services.crew: one `crew service` user unit running the listed projects'
+      # teams on the schedules in their crew.yaml. See nix/module.nix.
       # Its package defaults to `pkgs.crew` (this flake's overlay) when the
       # system's package set has it, else builds crew from this source.
       nixosModules.default = ./nix/module.nix;
@@ -35,15 +36,17 @@
         };
       });
 
-      # The module evaluated on a throwaway system: the units it generates,
-      # their commands, and the rejection of a schedule key it cannot run.
+      # The module evaluated on a throwaway system: the one service it
+      # generates, the file that service reads, and the pointer an old
+      # timers-style config gets.
       checks = nixpkgs.lib.genAttrs linux (
         system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
+          lib = nixpkgs.lib;
           evalWith =
             overlays: crew:
-            nixpkgs.lib.nixosSystem {
+            lib.nixosSystem {
               inherit system;
               modules = [
                 self.nixosModules.default
@@ -62,57 +65,60 @@
           sys = eval {
             enable = true;
             user = "alice";
+            fetchMinutes = 2;
             projects.demo = {
-              root = "/home/alice/demo";
-              authors = [ "backend" ];
-              schedule = {
-                backend = "*:00";
-                sweep = "23:30";
-                poke = "*:0/3";
-              };
+              repo = "alice/demo";
+              stateDir = "~/.local/state/demo-agents";
+              path = [ pkgs.cargo ];
             };
           };
-          svc = sys.config.systemd.user.services;
-          tmr = sys.config.systemd.user.timers;
-          exe = name: svc.${name}.serviceConfig.ExecStart;
+          svc = sys.config.systemd.user.services.crew;
+          etcFile = sys.config.environment.etc."crew/service.yaml".source;
+          serviceYaml = builtins.fromJSON (builtins.readFile etcFile);
+          failedAssertions = s: map (a: a.message) (lib.filter (a: !a.assertion) s.config.assertions);
+          old = eval {
+            enable = true;
+            user = "alice";
+            projects.demo = {
+              repo = "alice/demo";
+              checkout = "/home/alice/demo";
+              schedule.backend = "*:00";
+            };
+          };
           expect =
             what: got: want:
             if got == want then true else throw "module check: ${what}: got ${builtins.toJSON got}, want ${builtins.toJSON want}";
-          # Forces only the generated commands: deepSeq on the whole service
-          # set would walk every derivation and overflow the stack.
-          commandsOf = s: builtins.toJSON (map (u: u.serviceConfig.ExecStart or "") (builtins.attrValues s));
-          bad = builtins.tryEval (
-            commandsOf (eval {
-              enable = true;
-              user = "alice";
-              projects.demo = {
-                root = "/r";
-                authors = [ "backend" ];
-                schedule.frontend = "*:00";
-              };
-            }).config.systemd.user.services
-          );
         in
         {
           package = self.packages.${system}.default;
           module =
-            assert expect "work unit" (nixpkgs.lib.hasInfix "crew work backend --root /home/alice/demo --state %h/.local/state/crew/demo --worktrees %h/.local/state/crew/demo/worktrees/{role}" (exe "crew-demo-backend")) true;
-            assert expect "sweep unit" (nixpkgs.lib.hasInfix "crew sweep --root" (exe "crew-demo-sweep")) true;
-            assert expect "poke unit" (nixpkgs.lib.hasInfix "crew poke --unit-prefix crew-demo- --root" (exe "crew-demo-poke")) true;
-            assert expect "poke timeout" svc.crew-demo-poke.serviceConfig.TimeoutStartSec "5min";
-            assert expect "persistent work timer" tmr.crew-demo-backend.timerConfig.Persistent true;
-            assert expect "poke timer not persistent" tmr.crew-demo-poke.timerConfig.Persistent false;
-            assert expect "only this user" svc.crew-demo-backend.unitConfig.ConditionUser "alice";
+            assert expect "service command" (lib.hasInfix "/bin/crew service --config /nix/store/" svc.serviceConfig.ExecStart) true;
+            assert expect "service config" serviceYaml {
+              fetchMinutes = 2;
+              projects = [
+                {
+                  name = "demo";
+                  repo = "alice/demo";
+                  stateDir = "~/.local/state/demo-agents";
+                  unitPrefix = "crew-demo-";
+                  timeout = "8h";
+                }
+              ];
+            };
+            assert expect "starts at boot" svc.wantedBy [ "default.target" ];
+            assert expect "only this user" svc.unitConfig.ConditionUser "alice";
+            assert expect "restarts on failure" svc.serviceConfig.Restart "on-failure";
+            assert expect "runs' extra PATH" (builtins.elem pkgs.cargo svc.path) true;
+            assert expect "no timers" (lib.filter (lib.hasPrefix "crew") (lib.attrNames sys.config.systemd.user.timers)) [ ];
             assert expect "linger" sys.config.users.users.alice.linger true;
             assert expect "nix-ld for the SDK's binary" sys.config.programs.nix-ld.enable true;
-            assert expect "unknown schedule key rejected" bad.success false;
+            assert expect "old schedule option points at crew.yaml" (lib.any (lib.hasInfix "crew.yaml") (failedAssertions old)) true;
+            assert expect "old checkout option says the service clones" (lib.any (lib.hasInfix "`checkout` is gone") (failedAssertions old)) true;
+            assert expect "new config passes its assertions" (failedAssertions sys) [ ];
             assert expect "package is the overlay's pkgs.crew" sys.config.services.crew.package.drvPath sys.pkgs.crew.drvPath;
             assert expect "package without the overlay" bare.name "crew-0.0.0";
             assert expect "CLI on PATH" (builtins.elem sys.config.services.crew.package sys.config.environment.systemPackages) true;
-            assert expect "a rebuild does not restart a run" svc.crew-demo-backend.restartIfChanged false;
-            pkgs.writeText "crew-module-check" (
-              builtins.toJSON (map exe [ "crew-demo-backend" "crew-demo-sweep" "crew-demo-poke" ])
-            );
+            pkgs.writeText "crew-module-check" svc.serviceConfig.ExecStart;
         }
       );
     };

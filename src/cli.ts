@@ -18,6 +18,8 @@ import { WayfinderRunSource } from "./dashboard/runs.js";
 import { serveDashboard, type DashboardOptions } from "./dashboard/server.js";
 import { appManifest, defaultAppName, manifestFormHtml, manifestPostUrl, saveAppCredentials, type AppConversion, type AppOwner } from "./app.js";
 import { checkProject } from "./check.js";
+import { planService, runService } from "./daemon.js";
+import { parseServiceConfig } from "./service.js";
 import { cmdAppToken, cmdPoke, cmdRun, defaultRef, defaultStateDir, runConfig } from "./commands.js";
 import { authorNames } from "./runner.js";
 import { parseConfig, type Config, type RepoPath } from "./config.js";
@@ -46,6 +48,10 @@ commands:
            the config's App is installed on every repo, with exactly crew's permissions
   serve [--port 4177] [--ref <ref>] [--runs <dir>] [--runs-layout wayfinder]
            the dashboard on 127.0.0.1 (design 02); reads config at the default branch
+  service [--config <service.yaml>] [--plan]
+           run every listed project's team on the schedule in its crew.yaml (design 03);
+           --plan prints each project's next runs and starts nothing.
+           Default config: $XDG_CONFIG_HOME/crew/service.yaml
 
 options:
   --root <dir>             the control repo's checkout (default: .)
@@ -251,6 +257,16 @@ async function cmdServe(opts: { root: string; port: string; runs: string; layout
   return new Promise(() => {});
 }
 
+/** `crew service`: run the listed projects' teams, or with `--plan`, show what it would run. */
+async function cmdService(configPath: string | undefined, plan: boolean): Promise<number> {
+  const path = resolve(configPath ?? join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "crew", "service.yaml"));
+  if (!existsSync(path)) fail(`no service config at ${path}`);
+  const r = parseServiceConfig(readFileSync(path, "utf8"), homedir());
+  if (!r.ok) fail(`${path} is invalid:\n${r.errors.map((e) => `  ${e}`).join("\n")}`);
+  if (plan) return planService(r.config, new Date());
+  return runService(r.config, (line) => process.stderr.write(`crew service: ${line}\n`));
+}
+
 async function main(argv: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
     args: argv,
@@ -271,6 +287,7 @@ async function main(argv: string[]): Promise<number> {
       "unit-prefix": { type: "string" },
       runs: { type: "string", default: join(homedir(), ".local", "state", "wayfinder-agents", "runs") },
       "runs-layout": { type: "string", default: "wayfinder" },
+      plan: { type: "boolean", default: false },
       help: { type: "boolean", short: "h" },
     },
   });
@@ -279,6 +296,7 @@ async function main(argv: string[]): Promise<number> {
     console.log(USAGE);
     return cmd || values.help ? 0 : 2;
   }
+  if (cmd === "service") return cmdService(values.config, values.plan);
   if (cmd === "app" && positionals[1] === "create") return cmdAppCreate({ ...values, port: values.port ?? "3999" });
   if (cmd === "app" && positionals[1] === "token") {
     if (!values.slug || !values.repo) fail("usage: crew app token --slug <s> --repo <owner/name>");

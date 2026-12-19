@@ -7,6 +7,7 @@
  */
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
+import { isCron } from "./cron.js";
 
 /** Where a session's Claude usage comes from. See design 01, "Backends". */
 export const BACKEND_KINDS = ["claude-login", "oauth-token", "api-key"] as const;
@@ -148,7 +149,10 @@ export const ConfigSchema = z.object({
       runTimeout: z.string().regex(/^\d+[smh]$/, "a duration like 90m").default("90m"),
     })
     .default({ wipPerRole: 2, roundsPerCycle: 3, restartsPerCycle: 1, runTimeout: "90m" }),
-  /** Cron expressions, keyed by author role or one of {@link SCHEDULED_COMMANDS}. */
+  /**
+   * Five-field cron expressions in the host's time zone, keyed by author role
+   * or one of {@link SCHEDULED_COMMANDS}. `crew service` runs them.
+   */
   schedule: z.record(z.string(), z.string()).default({}),
   env: z
     .object({
@@ -191,8 +195,9 @@ export const ConfigSchema = z.object({
  * Parse and validate `crew.yaml` text.
  *
  * Beyond the schema, rejects: no reviewer role; a `schedule` key that is
- * neither an author role nor a scheduled command; and any gate pathspec
- * naming a repo alias that `repos` does not declare.
+ * neither an author role nor a scheduled command, or whose cron `crew
+ * service` cannot read; and any gate pathspec naming a repo alias that
+ * `repos` does not declare.
  */
 export function parseConfig(text: string): ParseResult {
   let doc: unknown;
@@ -220,9 +225,11 @@ function crossReferenceErrors(config: Config): string[] {
     errors.push("roles: at least one reviewer role is required");
   }
   const authorNames = new Set(roles.filter(([, r]) => r.kind === "author").map(([n]) => n));
-  for (const key of Object.keys(config.schedule)) {
+  for (const [key, expr] of Object.entries(config.schedule)) {
     if (!authorNames.has(key) && !(SCHEDULED_COMMANDS as readonly string[]).includes(key)) {
       errors.push(`schedule.${key}: not an author role or one of ${SCHEDULED_COMMANDS.join(", ")}`);
+    } else if (!isCron(expr)) {
+      errors.push(`schedule.${key}: "${expr}" is not a five-field cron expression crew can run`);
     }
   }
   for (const [where, spec] of pathspecsOf(config)) {

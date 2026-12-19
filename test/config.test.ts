@@ -72,6 +72,15 @@ describe("parseConfig", () => {
     expect(errorsOf(doc).join("\n")).toMatch(/schedule.*principal/);
   });
 
+  it("rejects a schedule crew cannot read, since `crew service` runs it", () => {
+    const doc = baseDoc();
+    doc.schedule = { backend: "@hourly", sweep: "61 * * * *", poke: "*/3 * * * *" };
+    const errs = errorsOf(doc);
+    expect(errs).toHaveLength(2);
+    expect(errs[0]).toMatch(/schedule\.backend: .*cron/);
+    expect(errs[1]).toMatch(/schedule\.sweep: .*cron/);
+  });
+
   it("rejects a gate pathspec naming an undeclared repo", () => {
     const doc = baseDoc();
     doc.gates[0].paths.push("ghost:y");

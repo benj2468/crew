@@ -19,6 +19,7 @@ npm run crew -- poke       --root <control-repo> [--unit-prefix <p>]  # start <p
 npm run crew -- app create [--name <n>]                               # create crew's GitHub App (once)
 npm run crew -- app check  --root <control-repo>                      # App installed everywhere, permissions exact
 npm run crew -- serve      --root <control-repo> [--port 4177]        # the dashboard, on 127.0.0.1 (design 02)
+npm run crew -- service    [--config <service.yaml>] [--plan]         # run every listed project on its crew.yaml schedule (design 03)
 npm test
 ```
 
@@ -46,10 +47,28 @@ and `poke`.
 
 ## Deploy on NixOS
 
-The flake's `nixosModules.default` runs a team from systemd user timers, with
-crew built from this repo (`packages.default`). Each `schedule` entry becomes a
-`<unitPrefix><key>` service and timer: an author role runs `crew work <role>`,
-and `review`, `sweep` and `poke` run themselves.
+`crew service` runs every team on a host from one process. Its config lists
+only control repos. Each team, including **when it runs**, is read from that
+repo's crew.yaml at the default branch, so a schedule change is a PR to the
+project, not a host rebuild:
+
+```yaml
+# crew.yaml in the project (cron, host time zone)
+schedule:
+  backend: "0 * * * *"
+  frontend: "30 * * * *"
+  sweep: "30 23 * * *"
+  poke: "*/3 * * * *"
+```
+
+The service fetches each repo every few minutes, starts each due run as a
+transient user unit `<unitPrefix><key>` (an author runs `crew work <role>`,
+`review` and `sweep` run themselves), and pokes in-process. `crew service
+--plan` shows each project's next runs and starts nothing. See
+[design 03](docs/design/03-service.md).
+
+The flake's `nixosModules.default` deploys it as one user service, with crew
+built from this repo (`packages.default`):
 
 ```nix
 # flake inputs: crew.url = "github:benj2468/crew";
@@ -59,18 +78,22 @@ services.crew = {
   enable = true;
   user = "alice";
   projects.myproject = {
-    root = "/home/alice/src/myproject";           # its .crew/crew.yaml is read at origin/HEAD
-    authors = [ "backend" "frontend" ];           # the author roles in that crew.yaml
-    schedule = {
-      backend = "*-*-* *:00:00";
-      frontend = "*-*-* *:30:00";
-      sweep = "*-*-* 23:30:00";
-      poke = "*:0/3";
-    };
+    repo = "alice/myproject";                     # its .crew/crew.yaml says who runs and when
     path = [ pkgs.cargo ];                        # whatever sessions' builds need
   };
 };
 ```
+
+The service owns its copy of each repo. It clones it into
+`<stateDir>/repo` (default `~/.local/state/crew/<name>/repo`) using the user's
+`gh` login, and adds each role's worktree to that clone, under
+`<stateDir>/worktrees/<role>`. Nothing is added to your own checkout, so no
+branch an agent has checked out is locked in yours. The worktrees persist
+between runs only for their build caches; every session starts from a reset,
+cleaned tree.
+
+The generated config is also at `/etc/crew/service.yaml`, for
+`crew service --plan --config /etc/crew/service.yaml`.
 
 The user needs a `claude login`, and the App's key in
 `~/.config/crew/apps/<slug>/` if the config names one. The module turns on
@@ -78,6 +101,45 @@ linger, which each session's memory cap needs, and nix-ld, which the Agent
 SDK's native Claude Code binary needs. Set `services.crew.claudeExecutable`
 to run another Claude Code build instead. `nix flake check` evaluates the
 module against a sample project.
+
+### Moving a host from the timers module
+
+The timers module ran the agents in worktrees of your own checkout (`root`).
+The service runs them in its own clone instead, so the move also takes the
+old worktrees off your checkout.
+
+1. **Make crew.yaml's `schedule:` the one you want.** From now on it is what
+   runs, not a mirror of the host's timers. Check it against the timers with
+   a throwaway service config naming the repo and the same `stateDir`:
+   `crew service --config <file> --plan`.
+2. **Change the host's config.** Replace `root`, `authors` and `schedule`
+   with `repo`. Keep `stateDir` and `unitPrefix` as they were, so runs, the
+   lock, poke's records and the shared build caches (`env.sharedDirs`,
+   under `<stateDir>/shared`) carry over and the unit names stay the same.
+   Drop `worktrees` if it pointed beside your checkout; the default is under
+   `stateDir`.
+3. **Let the old runs finish before switching.** Stop the timers, then wait
+   until no `<unitPrefix>*` service is active:
+   ```bash
+   systemctl --user stop '<unitPrefix>*.timer'
+   systemctl --user list-units '<unitPrefix>*.service' --state=active,activating
+   ```
+4. **Rebuild.** The service clones the repo on start, and each role's first
+   run rebuilds whatever its worktree cached locally. Shared caches are reused.
+   Watch it with `journalctl --user -u crew -f`.
+5. **Check the old worktrees for work that is not on origin**, then remove
+   them from your checkout. A role branch is safe to drop once it is pushed;
+   a detached worktree once its commit is on a remote branch:
+   ```bash
+   for w in $(git -C <root> worktree list --porcelain | sed -n 's/^worktree //p' | grep <old worktree pattern>); do
+     echo "== $w"; git -C "$w" status --short
+     git -C "$w" log --oneline @{u}..HEAD 2>/dev/null || git -C "$w" branch -r --contains HEAD
+   done
+   git -C <root> worktree remove <path>      # each, once it is clean and pushed
+   git -C <root> worktree prune
+   ```
+   Then delete any local `agent/<role>/…` branches left in your checkout
+   that are merged or on origin. Removing the worktrees frees their disk.
 
 ## Background
 
