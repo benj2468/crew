@@ -68,7 +68,7 @@
             fetchMinutes = 2;
             projects.demo = {
               repo = "alice/demo";
-              checkout = "~/demo";
+              stateDir = "~/.local/state/demo-agents";
               path = [ pkgs.cargo ];
             };
           };
@@ -81,6 +81,7 @@
             user = "alice";
             projects.demo = {
               repo = "alice/demo";
+              checkout = "/home/alice/demo";
               schedule.backend = "*:00";
             };
           };
@@ -98,7 +99,7 @@
                 {
                   name = "demo";
                   repo = "alice/demo";
-                  checkout = "~/demo";
+                  stateDir = "~/.local/state/demo-agents";
                   unitPrefix = "crew-demo-";
                   timeout = "8h";
                 }
@@ -112,6 +113,7 @@
             assert expect "linger" sys.config.users.users.alice.linger true;
             assert expect "nix-ld for the SDK's binary" sys.config.programs.nix-ld.enable true;
             assert expect "old schedule option points at crew.yaml" (lib.any (lib.hasInfix "crew.yaml") (failedAssertions old)) true;
+            assert expect "old checkout option says the service clones" (lib.any (lib.hasInfix "`checkout` is gone") (failedAssertions old)) true;
             assert expect "new config passes its assertions" (failedAssertions sys) [ ];
             assert expect "package is the overlay's pkgs.crew" sys.config.services.crew.package.drvPath sys.pkgs.crew.drvPath;
             assert expect "package without the overlay" bare.name "crew-0.0.0";

@@ -31,16 +31,10 @@ let
           example = "alice/myproject";
           description = "The control repo, `owner/name`. Its `.crew/crew.yaml` describes the team and its schedule.";
         };
-        checkout = mkOption {
-          type = types.nullOr types.str;
-          default = null;
-          example = "~/src/myproject";
-          description = "An existing checkout of the control repo. Default: `<stateDir>/repo`, cloned on first start. `~` is the user's home.";
-        };
         ref = mkOption {
           type = types.nullOr types.str;
           default = null;
-          description = "Where config and prompts are read. Default: the checkout's `origin/HEAD`.";
+          description = "Where config and prompts are read. Default: the service's clone's `origin/HEAD`.";
         };
         configPath = mkOption {
           type = types.nullOr types.str;
@@ -50,12 +44,17 @@ let
         stateDir = mkOption {
           type = types.nullOr types.str;
           default = null;
-          description = "Runs, the lock, poke's debounce files and the service's schedule record. Default: `~/.local/state/crew/<name>`.";
+          description = ''
+            The service's clone of the repo (`<stateDir>/repo`, cloned on first
+            start), the roles' worktrees, runs, the lock, poke's debounce files
+            and the schedule record. `~` is the user's home. Default:
+            `~/.local/state/crew/<name>`.
+          '';
         };
         worktrees = mkOption {
           type = types.nullOr types.str;
           default = null;
-          description = "Each role's persistent worktree; `{role}` is substituted. Default: `<stateDir>/worktrees/{role}`.";
+          description = "Each role's persistent worktree of the service's clone; `{role}` is substituted. Default: `<stateDir>/worktrees/{role}`.";
         };
         unitPrefix = mkOption {
           type = types.str;
@@ -72,7 +71,12 @@ let
           default = [ ];
           description = "Extra packages on the runs' PATH (what the project's `env.enter` and builds need).";
         };
-        # Moved to the repo's crew.yaml; kept so an old config fails with a pointer.
+        # Gone; kept so an old config fails with a pointer.
+        checkout = mkOption {
+          type = types.nullOr types.anything;
+          default = null;
+          visible = false;
+        };
         authors = mkOption {
           type = types.nullOr types.anything;
           default = null;
@@ -95,7 +99,7 @@ let
           name: p:
           lib.filterAttrs (_: v: v != null) {
             inherit name;
-            inherit (p) repo checkout ref stateDir worktrees unitPrefix timeout;
+            inherit (p) repo ref stateDir worktrees unitPrefix timeout;
             config = p.configPath;
           }
         ) cfg.projects;
@@ -114,7 +118,7 @@ in
     };
     user = mkOption {
       type = types.str;
-      description = "The user the teams run as: their Claude login, GitHub App key (`~/.config/crew/apps`) and checkouts.";
+      description = "The user the teams run as: their Claude login, GitHub App key (`~/.config/crew/apps`) and gh login (to clone).";
     };
     claudeExecutable = mkOption {
       type = types.nullOr types.path;
@@ -151,6 +155,15 @@ in
             services.crew.projects.${name}: `authors` and `schedule` are gone. crew
             reads the author roles and the `schedule:` block (cron) from ${p.repo}'s
             crew.yaml at its default branch; move any schedule there.
+          '';
+        }
+        {
+          assertion = p.checkout == null;
+          message = ''
+            services.crew.projects.${name}: `checkout` is gone. The service clones
+            ${p.repo} into <stateDir>/repo and adds the roles' worktrees to that
+            clone, never to yours. Remove `checkout`; see crew's README for moving
+            the old worktrees off your checkout.
           '';
         }
       ]) cfg.projects
