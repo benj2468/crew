@@ -144,6 +144,9 @@ export async function runSession(spec: SessionSpec): Promise<SessionOutcome> {
     clearTimeout(timer);
     process.off("SIGTERM", onStop);
     process.off("SIGINT", onStop);
+    // The session is over: stop its scope, so nothing it started outlives it
+    // (wayfinder: a dev server and a headless browser ran on for 37 hours).
+    if (scopeUnit) spawnSync("systemctl", ["--user", "stop", `${scopeUnit}.scope`], { stdio: "ignore" });
   }
   if (stopped) process.exit(stopped === "SIGINT" ? 130 : 143);
   return out;

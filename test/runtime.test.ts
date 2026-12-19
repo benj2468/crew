@@ -86,6 +86,11 @@ describe("sessionEnv", () => {
     expect(env.GIT_COMMITTER_EMAIL).toBe("42+crew-x[bot]@users.noreply.github.com");
     expect(env.CARGO_BUILD_JOBS).toBe("2");
   });
+
+  it("lets a foreground command run as long as the session may, since background ones are refused", () => {
+    expect(sessionEnv(base, { bashTimeoutMs: 90 * 60_000 }).BASH_MAX_TIMEOUT_MS).toBe("5400000");
+    expect(sessionEnv(base, {}).BASH_MAX_TIMEOUT_MS).toBeUndefined();
+  });
 });
 
 describe("lockWaitSeconds", () => {

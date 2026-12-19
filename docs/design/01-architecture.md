@@ -275,7 +275,12 @@ says too little, or the prompt lets the role wander.
   - `git push` to anything but the role's prefix, any force push, a push to
     the default branch;
   - `gh pr merge`, `gh pr close/reopen`, label edits, `gh workflow run`;
-  - reads of crew's own secrets.
+  - reads of crew's own secrets;
+  - any call `run_in_background`. A session is one prompt, so background work
+    finishes after its turn has ended and starts a turn of its own, where
+    nobody answers a prompt or the guard and every call is refused (wayfinder
+    #395's review was lost that way). Foreground Bash may instead run as long
+    as the session (`BASH_MAX_TIMEOUT_MS` is its `runTimeout`).
 - **`strictMcpConfig: true`** with only crew's in-process MCP server
   (`createSdkMcpServer`), so a session does not inherit the operator's
   claude.ai connectors (mail, drive, calendar). wayfinder hit exactly this.
@@ -287,8 +292,9 @@ says too little, or the prompt lets the role wander.
 ### 4. Host limits
 
 Each session runs in its own resource scope (systemd `MemoryMax`, `nice`,
-capped build jobs), in a per-role persistent worktree, behind a lock. Preflight
-refuses to start without enough free disk. All of these come from wayfinder
+capped build jobs), in a per-role persistent worktree, behind a lock. The
+scope is stopped when the session ends, so nothing it started (a dev server,
+a browser) outlives it. Preflight refuses to start without enough free disk. All of these come from wayfinder
 running on a 7.7 GB box, and they are what keep one agent's build from taking
 down the others or the human's session.
 

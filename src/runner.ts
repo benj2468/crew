@@ -133,6 +133,7 @@ export class Run implements LoopPorts {
       run.#identity = { binDir, ghConfigDir, git: await botIdentity(run.#access, config.repos[0]!, config.github.app) };
     }
     if (config.env.buildJobs !== undefined) run.#identity.buildJobs = config.env.buildJobs;
+    run.#identity.bashTimeoutMs = durationMs(config.limits.runTimeout);
 
     if (config.env.settings) {
       run.#settingsPath = join(run.runDir, "settings.json");
