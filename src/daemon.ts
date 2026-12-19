@@ -91,7 +91,7 @@ class Project {
     return join(this.p.stateDir, "service-schedule.json");
   }
 
-  /** Clone the control repo if the checkout is not there yet. */
+  /** Clone the control repo if the checkout is not there yet (tried again each fetch until it is). */
   ensureCheckout(): void {
     if (existsSync(join(this.p.checkout, ".git"))) return;
     mkdirSync(dirname(this.p.checkout), { recursive: true });
@@ -121,7 +121,12 @@ class Project {
   async tick(now: Date, fetchMs: number, launcher: Launcher): Promise<void> {
     if (now.getTime() - this.#fetchedAt >= fetchMs) {
       this.#fetchedAt = now.getTime();
-      this.reload(true);
+      try {
+        this.ensureCheckout();
+        this.reload(true);
+      } catch (e) {
+        this.log((e as Error).message);
+      }
     }
     const config = this.config;
     if (!config) return;
@@ -175,13 +180,6 @@ export async function runService(svc: ServiceConfig, log: Log): Promise<never> {
   const launcher: Launcher = hasUserManager() ? new UnitLauncher(log) : new ChildLauncher(log);
   if (launcher instanceof ChildLauncher) log("no systemd user manager: runs are children of the service and end with it");
   const projects = svc.projects.map((p) => new Project(p, (line) => log(`[${p.name}] ${line}`)));
-  for (const pr of projects) {
-    try {
-      pr.ensureCheckout();
-    } catch (e) {
-      pr.log((e as Error).message);
-    }
-  }
   log(`running ${projects.map((p) => p.p.name).join(", ")}; checking every ${svc.pollSeconds}s`);
   for (;;) {
     for (const pr of projects) {
