@@ -29,15 +29,13 @@ describe("parseServiceConfig", () => {
     ]);
   });
 
-  it("keeps a project's existing checkout, state and unit names, with ~ expanded", () => {
+  it("keeps a project's existing state and unit names, with ~ expanded, and clones into that state", () => {
     const s = parsed(
       [
         "stateDir: /var/lib/crew",
         "projects:",
         "  - repo: benj2468/wayfinder",
-        "    checkout: ~/sources/wayfinder",
         "    stateDir: ~/.local/state/wayfinder-agents",
-        "    worktrees: ~/sources/wt-agent-{role}",
         "    unitPrefix: wayfinder-agents-",
         "    ref: origin/main",
         "    config: .crew/crew.yaml",
@@ -47,14 +45,26 @@ describe("parseServiceConfig", () => {
     expect(s.projects[0]).toEqual<ServiceProject>({
       name: "wayfinder",
       repo: "benj2468/wayfinder",
-      checkout: "/home/alice/sources/wayfinder",
+      checkout: "/home/alice/.local/state/wayfinder-agents/repo",
       stateDir: "/home/alice/.local/state/wayfinder-agents",
-      worktrees: "/home/alice/sources/wt-agent-{role}",
+      worktrees: "/home/alice/.local/state/wayfinder-agents/worktrees/{role}",
       unitPrefix: "wayfinder-agents-",
       ref: "origin/main",
       config: ".crew/crew.yaml",
       timeout: "6h",
     });
+  });
+
+  it("refuses a checkout of the operator's: the service owns its clone, so no worktree lands in someone's repo", () => {
+    const r = parseServiceConfig("projects:\n  - repo: acme/app\n    checkout: ~/src/app\n", HOME);
+    expect(r.ok).toBe(false);
+    expect(!r.ok && r.errors.join("\n")).toMatch(/projects\.0\.checkout: .*clones/);
+  });
+
+  it("still lets the worktrees live elsewhere, say a bigger disk", () => {
+    const s = parsed("projects:\n  - repo: acme/app\n    worktrees: /big/crew/{role}\n");
+    expect(s.projects[0]!.worktrees).toBe("/big/crew/{role}");
+    expect(s.projects[0]!.checkout).toBe("/home/alice/.local/state/crew/app/repo");
   });
 
   it("puts each project's default state under the service's state dir", () => {
