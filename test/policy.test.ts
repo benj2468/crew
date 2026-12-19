@@ -196,6 +196,32 @@ describe("answerPrompt", () => {
   });
 });
 
+describe("checkToolCall: background work", () => {
+  // A session is one prompt. Work left in the background finishes after its
+  // turn has ended and starts a turn of its own, where no one answers a
+  // permission prompt or crew's guard, so every call in it is refused
+  // (wayfinder #395: the reviewer's review was never posted).
+  it("refuses a background Bash call and says to run it in the foreground", () => {
+    const r = checkToolCall(ctx(), "Bash", { command: "uv run python -m x", run_in_background: true });
+    expect(r).toMatch(/background/);
+    expect(r).toMatch(/foreground/);
+  });
+
+  it("refuses a background call of any tool, guarded or not", () => {
+    expect(checkToolCall(ctx(), "Agent", { prompt: "x", run_in_background: true })).toMatch(/background/);
+    expect(checkToolCall(ctx(), "Task", { prompt: "x", run_in_background: true })).toMatch(/background/);
+  });
+
+  it("allows the same call in the foreground", () => {
+    expect(checkToolCall(ctx(), "Bash", { command: "uv run python -m x", run_in_background: false })).toBeNull();
+    expect(checkToolCall(ctx(), "Bash", { command: "uv run python -m x", timeout: 3_600_000 })).toBeNull();
+  });
+
+  it("answers a prompt for a background call with a refusal too", () => {
+    expect(answerPrompt(ctx(), "Bash", { command: "sleep 600", run_in_background: true }).behavior).toBe("deny");
+  });
+});
+
 describe("checkToolCall: other tools", () => {
   it("allows tools it has no rule for", () => {
     expect(checkToolCall(ctx(), "WebSearch", { query: "x" })).toBeNull();
