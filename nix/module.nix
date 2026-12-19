@@ -158,6 +158,16 @@ in
         `ssh -L`; any other address lets everyone who can reach it read it.
       '';
     };
+    allowedHosts = mkOption {
+      type = types.listOf types.str;
+      default = [ ];
+      example = [ "gantz.tailnet.ts.net" ];
+      description = ''
+        Host names the dashboard answers besides loopback and `socketAddr`'s:
+        a proxy's, such as `tailscale serve` in front of a loopback
+        `socketAddr`. Any other Host is refused, against DNS rebinding.
+      '';
+    };
   };
 
   config = mkIf cfg.enable {
@@ -227,7 +237,9 @@ in
         pkgs.gh
       ];
       serviceConfig = {
-        ExecStart = "${lib.getExe cfg.package} serve --service --config ${serviceFile} --listen ${cfg.socketAddr}";
+        ExecStart = "${lib.getExe cfg.package} serve --service --config ${serviceFile} --listen ${cfg.socketAddr}${
+          lib.concatMapStrings (h: " --allow-host ${lib.escapeShellArg h}") cfg.allowedHosts
+        }";
         Restart = "always";
         RestartSec = "10s";
       };

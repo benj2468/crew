@@ -79,6 +79,7 @@
             projects.demo.repo = "alice/demo";
             serveDashboard = true;
             socketAddr = "100.64.0.7:4177";
+            allowedHosts = [ "box.tailnet.ts.net" ];
           };
           dash = withDash.config.systemd.user.services.crew-dashboard;
           etcFile = sys.config.environment.etc."crew/service.yaml".source;
@@ -127,7 +128,7 @@
             assert expect "package without the overlay" bare.name "crew-0.0.0";
             assert expect "no dashboard unless asked" (sys.config.systemd.user.services ? crew-dashboard) false;
             assert expect "dashboard command" (lib.hasInfix "/bin/crew serve --service --config /nix/store/" dash.serviceConfig.ExecStart) true;
-            assert expect "dashboard address" (lib.hasSuffix " --listen 100.64.0.7:4177" dash.serviceConfig.ExecStart) true;
+            assert expect "dashboard address" (lib.hasSuffix " --listen 100.64.0.7:4177 --allow-host box.tailnet.ts.net" dash.serviceConfig.ExecStart) true;
             assert expect "dashboard reads the service's file" (lib.hasInfix "crew-service.yaml" dash.serviceConfig.ExecStart) true;
             assert expect "dashboard only this user" dash.unitConfig.ConditionUser "alice";
             assert expect "CLI on PATH" (builtins.elem sys.config.services.crew.package sys.config.environment.systemPackages) true;

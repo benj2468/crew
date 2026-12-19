@@ -50,6 +50,8 @@ commands:
   serve [--port 4177 | --listen <host:port>] [--ref <ref>] [--runs <dir>] [--runs-layout wayfinder] [--open-prs]
            the dashboard, on 127.0.0.1 unless --listen says otherwise (design 02); reads config
            at the default branch. It has no login: listen elsewhere only on a network you trust.
+           --allow-host <name>: also answer requests for this host name (a proxy's, such as
+           tailscale serve's gantz.tailnet.ts.net); repeatable
            --open-prs: a proposal (config edit, backlog move) opens a real PR under your gh login;
            without it, proposals are only recorded
   serve --service [--config <service.yaml>] [--port 4177 | --listen <host:port>] [--open-prs]
@@ -290,9 +292,11 @@ async function cmdServe(opts: {
   ref?: string;
   openPrs: boolean;
   service: boolean;
+  allowHosts: readonly string[];
 }): Promise<number> {
   const { host, port } = serveAddress(opts.listen, opts.port);
-  const hosts = isLoopback(host) ? undefined : [host];
+  const extra = [...(isLoopback(host) ? [] : [host]), ...opts.allowHosts];
+  const hosts = extra.length ? extra : undefined;
   const prClient = prClientFor(opts.openPrs);
   const log = (line: string) => process.stderr.write(`crew serve: ${line}\n`);
 
@@ -372,6 +376,7 @@ async function main(argv: string[]): Promise<number> {
       "open-prs": { type: "boolean", default: false },
       service: { type: "boolean", default: false },
       listen: { type: "string" },
+      "allow-host": { type: "string", multiple: true, default: [] },
       help: { type: "boolean", short: "h" },
     },
   });
@@ -417,6 +422,7 @@ async function main(argv: string[]): Promise<number> {
       service: values.service,
       ...(values.port !== undefined && { port: values.port }),
       ...(values.listen !== undefined && { listen: values.listen }),
+      allowHosts: values["allow-host"],
       ...(values.config !== undefined && { config: values.config }),
       ...(values.ref !== undefined && { ref: values.ref }),
     });
