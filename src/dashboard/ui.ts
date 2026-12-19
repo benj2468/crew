@@ -143,8 +143,8 @@ export function layout(chrome: Chrome, title: string, active: string, body: Html
   return html`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 ${chrome.refreshSeconds ? html`<meta http-equiv="refresh" content="${chrome.refreshSeconds}">` : ""}
-<title>${title} – crew – ${chrome.project}</title><link rel="stylesheet" href="/static/style.css"></head>
-<body><header class="top">${chrome.allProjects ? html`<a class="up" href="/p/">All projects</a>` : ""}<a class="brand" href="/">${chrome.project}<span> crew</span></a>
+<title>${title} – crew – ${chrome.project}</title><link rel="stylesheet" href="/static/style.css"><link rel="icon" type="image/svg+xml" href="/static/crew.svg"></head>
+<body><header class="top">${chrome.allProjects ? html`<a class="up" href="/p/">All projects</a>` : ""}<a class="brand" href="/"><img class="mark" src="/static/crew.svg" alt="" width="24" height="24">${chrome.project}<span> crew</span></a>
 <nav aria-label="Sections">${NAV.map(([href, label]) => html`<a href="${href}"${active === href ? html` aria-current="page"` : ""}>${label}</a>`)}</nav></header>
 ${chrome.externalConfig ? html`<p class="notice dev">Dev mode: the config is read from <code>${chrome.externalConfig}</code>, outside the control repo.</p>` : ""}
 <main${chrome.wide ? html` class="wide"` : ""}>${body}</main>

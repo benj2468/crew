@@ -42,6 +42,7 @@ p{margin:.4rem 0}
 header.top{display:flex;flex-wrap:wrap;align-items:baseline;gap:.4rem 2rem;padding:1rem clamp(1rem,4vw,3rem);border-bottom:1px solid var(--rule)}
 .brand{font-weight:700;text-decoration:none;font-size:1.05rem}
 .brand span{font-weight:400;color:var(--muted)}
+.brand .mark{width:1.5rem;height:1.5rem;border-radius:5px;vertical-align:-.35rem;margin-right:.5rem}
 nav{display:flex;flex-wrap:wrap;gap:.2rem 1.3rem}
 nav a{text-decoration:none;color:var(--muted);padding:.15rem 0;border-bottom:2px solid transparent}
 nav a:hover{color:var(--ink)}

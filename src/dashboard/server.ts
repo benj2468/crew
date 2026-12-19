@@ -51,6 +51,7 @@ import { previewEdit, type ProjectSnapshot } from "./preview.js";
 import { GitRef, type RefInfo } from "./project.js";
 import { BEAN_PRIORITIES, BEAN_STATUSES, BEAN_TYPES, beanOwners, beansProposal, beansSettings, listBeans, planBeanChanges } from "./beans.js";
 import { BOARD_JS } from "./boardjs.js";
+import { LOGO_SVG } from "./logo.js";
 import { RecordingPrClient, submitProposal, type PrClient, type Proposal, type Submitted } from "./proposal.js";
 import type { RunSource } from "./runs.js";
 import { agentToRole, roleStats } from "./stats.js";
@@ -482,6 +483,7 @@ function serverFor(log: (line: string) => void, hosts: readonly string[] | undef
       if (!hostCheck.ok) return send(res, 421, hostCheck.reason, "text/plain; charset=utf-8");
       if (url.pathname === "/static/style.css" && method === "GET") return send(res, 200, STYLE, "text/css; charset=utf-8");
       if (url.pathname === "/static/board.js" && method === "GET") return send(res, 200, BOARD_JS, "text/javascript; charset=utf-8");
+      if (url.pathname === "/static/crew.svg" && method === "GET") return send(res, 200, LOGO_SVG, "image/svg+xml; charset=utf-8");
       if (method !== "GET" && method !== "POST") throw new HttpError(405, "method not allowed");
       return route(req, res, url);
     };

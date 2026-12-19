@@ -122,8 +122,8 @@ ${p.error
   return html`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="refresh" content="${refreshSeconds}">
-<title>Projects – crew</title><link rel="stylesheet" href="/static/style.css"></head>
-<body><header class="top"><a class="brand" href="/">crew<span> projects</span></a></header>
+<title>Projects – crew</title><link rel="stylesheet" href="/static/style.css"><link rel="icon" type="image/svg+xml" href="/static/crew.svg"></head>
+<body><header class="top"><a class="brand" href="/"><img class="mark" src="/static/crew.svg" alt="" width="24" height="24">crew<span> projects</span></a></header>
 <main><h1>Projects</h1><ul class="projects">${list.map(row)}</ul></main>
 <footer class="foot"><p>This page reloads itself every minute.</p></footer></body></html>
 `;
