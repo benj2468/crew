@@ -292,7 +292,9 @@ says too little, or the prompt lets the role wander.
 ### 4. Host limits
 
 Each session runs in its own resource scope (systemd `MemoryMax`, `nice`,
-capped build jobs), in a per-role persistent worktree, behind a lock. The
+capped build jobs), in a per-role persistent worktree, behind a lock. A
+process that outgrows the cap is OOM-killed on its own (`OOMPolicy=continue`),
+so the agent sees its call fail instead of the whole session dying. The
 scope is stopped when the session ends, so nothing it started (a dev server,
 a browser) outlives it. Preflight refuses to start without enough free disk. All of these come from wayfinder
 running on a 7.7 GB box, and they are what keep one agent's build from taking

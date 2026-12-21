@@ -31,7 +31,10 @@ export function wrapCommand(opts: WrapOptions, command: string, args: readonly s
   if (opts.scope) {
     argv.push("systemd-run", "--user", "--scope", "--quiet");
     if (opts.scopeUnit) argv.push("--unit", opts.scopeUnit);
-    if (opts.memoryMax) argv.push("-p", `MemoryMax=${opts.memoryMax}`, "-p", "MemorySwapMax=0");
+    // OOMPolicy=continue: the kernel kills only the process over the cap (a
+    // build, an experiment) and the session reads the failed call, rather
+    // than systemd stopping the whole scope and the agent with it.
+    if (opts.memoryMax) argv.push("-p", `MemoryMax=${opts.memoryMax}`, "-p", "MemorySwapMax=0", "-p", "OOMPolicy=continue");
   }
   argv.push("nice", "-n", "10");
   if (opts.enter) argv.push(...opts.enter.replaceAll("{worktree}", opts.worktree).split(/\s+/).filter(Boolean));

@@ -25,7 +25,7 @@ describe("wrapCommand", () => {
     ).toEqual({
       command: "systemd-run",
       args: [
-        "--user", "--scope", "--quiet", "-p", "MemoryMax=4500M", "-p", "MemorySwapMax=0",
+        "--user", "--scope", "--quiet", "-p", "MemoryMax=4500M", "-p", "MemorySwapMax=0", "-p", "OOMPolicy=continue",
         "nice", "-n", "10",
         "nix", "develop", "/w/ml", "--command",
         "/bin/claude", "-p",
