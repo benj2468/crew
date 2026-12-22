@@ -157,8 +157,46 @@ export function planReview(config: Config, snaps: readonly PrSnapshot[]): PlanSt
   return steps;
 }
 
+/** When each waiting review step last had a pass started for it, by step: poke's record, ISO-8601. */
+export type ReviewsStarted = Record<string, string>;
+
+/** How long before poke starts another pass for a step the last one left as it was. */
+const REVIEW_RETRY_MS = 60 * 60_000;
+
 /**
- * A `work <role>` pass: the review pass, then the role's own work run, unless
+ * Whether poke should start a review pass at `now`, and the record to keep if
+ * it does. It should when some step is waiting that no pass has been started
+ * for in the last hour. A step is the same one while its PR has the same head
+ * and the same posts, so real progress is picked up at once, and a session
+ * that keeps failing without changing anything is retried hourly, not on
+ * every poke.
+ */
+export function reviewDue(
+  config: Config,
+  snaps: readonly PrSnapshot[],
+  started: Readonly<ReviewsStarted>,
+  now: Date,
+): { due: boolean; started: ReviewsStarted } {
+  const out: ReviewsStarted = {};
+  let due = false;
+  for (const step of planReview(config, snaps)) {
+    if (!("pr" in step)) continue;
+    const { repo, number } = step.pr;
+    const snap = snaps.find((s) => s.repo === repo && s.number === number)!;
+    const key = `${repo}#${number} ${step.kind} ${snap.headSha} ${snap.reviews.length}`;
+    const last = Date.parse(started[key] ?? "");
+    if (now.getTime() - last < REVIEW_RETRY_MS) {
+      out[key] = started[key]!;
+    } else {
+      due = true;
+      out[key] = now.toISOString();
+    }
+  }
+  return { due, started: out };
+}
+
+/**
+ * A `work <role>` turn: the role's own work run, unless
  * it is at its WIP limit with no PR where the human has the last word (a
  * session could then only conclude it has nothing to do).
  *
@@ -166,13 +204,11 @@ export function planReview(config: Config, snaps: readonly PrSnapshot[]): PlanSt
  */
 export function planWork(config: Config, snaps: readonly PrSnapshot[], role: string): PlanStep[] {
   if (config.roles[role]?.kind !== "author") throw new Error(`${role} is not an author role`);
-  const steps = planReview(config, snaps);
   const mine = trackedPrs(config, snaps).filter((p) => p.role === role);
   const open = mine.length;
   const atLimit = open >= config.limits.wipPerRole;
   const feedback = mine.some((p) => p.snap.lastWord?.trust === "human");
-  steps.push(atLimit && !feedback ? { kind: "idle", role, open } : { kind: "work", role, open, atLimit });
-  return steps;
+  return [atLimit && !feedback ? { kind: "idle", role, open } : { kind: "work", role, open, atLimit }];
 }
 
 /**

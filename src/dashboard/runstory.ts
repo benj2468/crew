@@ -1,12 +1,12 @@
 /**
  * A run, told as what happened rather than as a list of sessions.
  *
- * `work <role>` is one agent's turn, but most of its sessions are usually
- * other agents': the loop first moves every open PR through review, whoever
- * wrote it, then runs the role's own session, then reviews again (see
- * `runWork`). It drives PRs breadth first, so in time order several PRs'
- * reviews interleave and read as one agent running over and over. Here each
- * PR's steps are put back together, so the hand-offs show.
+ * `work <role>` is one agent's turn; the review pass that follows it is a run
+ * of its own. Until 2026-12-22 a turn also held a review pass before and after
+ * the agent's session, so most of its sessions were other agents', and those
+ * runs are still shown. A pass drives PRs breadth first, so in time order
+ * several PRs' reviews interleave and read as one agent running over and over.
+ * Here each PR's steps are put back together, so the hand-offs show.
  *
  * PRs are known by number alone, as in the rest of the run-log views.
  */
@@ -18,6 +18,8 @@ export type ThreadEnd =
   | { kind: "human"; reason: string }
   /** The reviewer's reject closed it. */
   | { kind: "closed" }
+  /** The owner's turn ended with it opened or pushed: the review pass has it next. */
+  | { kind: "to-review" }
   /** The last state label the loop set. */
   | { kind: "label"; label: string };
 
@@ -113,7 +115,9 @@ export function runStory(run: Run): RunStory {
     if (pr !== undefined) {
       const found = after.find((t) => t.pr === pr);
       after = after.filter((t) => t !== found);
-      own.thread = { ...(found ?? { pr }), steps: [session, ...(found?.steps ?? [])] };
+      const r = session.result.kind;
+      const next: Thread = found ?? { pr, steps: [], ...((r === "opened" || r === "updated") && { end: { kind: "to-review" } }) };
+      own.thread = { ...next, steps: [session, ...next.steps] };
     }
   } else if (owner !== null) {
     own = { kind: skip?.kind === "wip-limit" || skip?.kind === "lock-skip" ? skip.kind : "not-reached" };

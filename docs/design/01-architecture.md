@@ -319,10 +319,10 @@ A TypeScript CLI (`crew`) built on `@anthropic-ai/claude-agent-sdk` and
 Octokit:
 
 ```
-crew work <role>     review loop, then one authoring run, then review loop
+crew work <role>     one authoring run, then the review loop if a PR is waiting
 crew review          drive every waiting PR through review
 crew sweep           reviewer comments on whatever the loop missed
-crew poke            start a role now if a human has the last word on its PR
+crew poke            start a role now if a human has the last word on its PR (crew service: and a review pass if a PR waits)
 crew status          PRs, states, rounds
 crew check           validate crew.yaml (prompts exist? gates match files?)
 crew dry-run <cmd>   print every decision and GitHub write, do none

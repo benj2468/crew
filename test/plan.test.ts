@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { feedbackDue, formatPlan, planReview, planWork } from "../src/plan.js";
+import { feedbackDue, formatPlan, planReview, planWork, reviewDue } from "../src/plan.js";
 import type { PrSnapshot } from "../src/status.js";
 import { baseDoc, cfg } from "./fixtures.js";
 
@@ -153,8 +153,8 @@ describe("planReview: peer reviews", () => {
 });
 
 describe("planWork", () => {
-  it("runs the role after the review pass when it is under its WIP limit", () => {
-    const steps = planWork(c, [pr({ labels: ["crew::backend", L.approved], reviews: [marker("2026-11-01T00:00:00Z", "verdict=approve sha=beef01")] })], "backend");
+  it("runs the role, and none of the reviews waiting, when it is under its WIP limit", () => {
+    const steps = planWork(c, [pr({})], "backend");
     expect(steps).toEqual([{ kind: "work", role: "backend", open: 1, atLimit: false }]);
   });
 
@@ -179,6 +179,31 @@ describe("planWork", () => {
 
   it("rejects a role that is not an author", () => {
     expect(() => planWork(c, [], "principal")).toThrow(/author/);
+  });
+});
+
+describe("reviewDue", () => {
+  const at = (hhmm: string) => new Date(`2026-12-22T${hhmm}:00Z`);
+  const changes = pr({ labels: ["crew::backend", L.changes], reviews: [marker("2026-12-22T00:00:00Z", "verdict=changes sha=beef01")] });
+
+  it("is due for a waiting PR, and not when none waits", () => {
+    expect(reviewDue(c, [pr({})], {}, at("10:00")).due).toBe(true);
+    expect(reviewDue(c, [pr({ labels: ["crew::backend", L.needsHuman] })], {}, at("10:00"))).toEqual({ due: false, started: {} });
+  });
+
+  it("retries a step nothing came of hourly, not on every poke", () => {
+    const { started } = reviewDue(c, [changes], {}, at("10:00"));
+    expect(reviewDue(c, [changes], started, at("10:03"))).toEqual({ due: false, started });
+    expect(reviewDue(c, [changes], started, at("11:01")).due).toBe(true);
+  });
+
+  it("is due at once when the PR moves on, or another one waits", () => {
+    const { started } = reviewDue(c, [changes], {}, at("10:00"));
+    expect(reviewDue(c, [{ ...changes, headSha: "beef02" }], started, at("10:03")).due).toBe(true);
+    const both = reviewDue(c, [changes, pr({ number: 2 })], started, at("10:03"));
+    expect(both.due).toBe(true);
+    // The failing one keeps its own clock.
+    expect(Object.values(both.started).sort()).toEqual([at("10:00").toISOString(), at("10:03").toISOString()]);
   });
 });
 

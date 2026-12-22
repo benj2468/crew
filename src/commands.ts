@@ -11,8 +11,8 @@ import { resolveAppDir, loadAppCredentials } from "./appauth.js";
 import { parseConfig, type Config } from "./config.js";
 import { configAccess, fetchSnapshots, mintInstallationToken, type GitHubAccess } from "./github.js";
 import { runReview, runSweep, runWork } from "./loop.js";
-import { feedbackDue } from "./plan.js";
-import { Run, showAt } from "./runner.js";
+import { feedbackDue, planReview, reviewDue, type ReviewsStarted } from "./plan.js";
+import { RATE_LIMIT_WAIT_MS, Run, showAt } from "./runner.js";
 import { lockWaitSeconds, tokenFresh, type CachedToken } from "./runtime.js";
 
 /** Exit status a lock wait that timed out returns (`flock -E`). */
@@ -100,13 +100,47 @@ export interface RunCmdOptions {
   worktrees: string;
 }
 
-/** `crew work <role>`, `crew review`, `crew sweep`: one run, under the lock. */
+/**
+ * What follows what: a review pass runs whenever some PR is waiting for one,
+ * and only then. After an agent's turn crew looks at once, so what the agent
+ * opened or pushed goes to the reviewer without waiting for a slot. The pass
+ * is a run of its own, so an agent's run holds only that agent's work.
+ *
+ * @param run does one run, returning its exit status.
+ * @param waiting whether any PR has a review step to take.
+ */
+export async function runThenReview(
+  cmd: "work" | "review" | "sweep",
+  role: string | undefined,
+  run: (cmd: "work" | "review" | "sweep", role?: string) => Promise<number>,
+  waiting: () => Promise<boolean>,
+): Promise<number> {
+  if (cmd === "review") return (await waiting()) ? run("review") : 0;
+  const status = await run(cmd, role);
+  if (cmd !== "work" || status !== 0) return status;
+  return (await waiting()) ? run("review") : 0;
+}
+
+/** Whether any PR is waiting on a step of the review loop. */
+async function reviewWaiting(config: Config): Promise<boolean> {
+  const gh = await configAccess(config, { maxWaitMs: RATE_LIMIT_WAIT_MS });
+  return planReview(config, await fetchSnapshots(gh, config)).length > 0;
+}
+
+/**
+ * `crew work <role>`, `crew review`, `crew sweep`, under the lock, which is
+ * held through the review pass that follows a turn.
+ */
 export async function cmdRun(o: RunCmdOptions, cmd: "work" | "review" | "sweep", role?: string): Promise<number> {
   const locked = underLock(o.stateDir, cmd);
   if (locked !== null) return locked;
   const tokenCommand = o.config.github.app
     ? [...selfArgv(), "app", "token", "--slug", o.config.github.app, "--repo", o.config.repos[0]!]
     : undefined;
+  return runThenReview(cmd, role, (c, r) => oneRun(o, tokenCommand, c, r), () => reviewWaiting(o.config));
+}
+
+async function oneRun(o: RunCmdOptions, tokenCommand: string[] | undefined, cmd: "work" | "review" | "sweep", role?: string): Promise<number> {
   const run = await Run.start({
     config: o.config,
     root: o.root,
@@ -152,15 +186,33 @@ export async function cmdPoke(o: RunCmdOptions, unitPrefix: string): Promise<num
  * Poke's decision, for `crew poke` and `crew service`: call `start` for each
  * role a human has left the last word for since it was last started for
  * them. A start that reports failure is tried again on the next poke.
+ *
+ * With `startReview`, also start a review pass when a PR is waiting for one:
+ * what happens outside an agent's turn (a human pushes, hands a PR back or
+ * asks for a peer review, or a pass died) has no turn's end to trigger it. It
+ * returns whether a pass was started: one already going read the PRs before
+ * this, so it does not count.
  */
 export async function poke(
   config: Config,
   stateDir: string,
   gh: GitHubAccess,
   start: (role: string, at: string) => boolean | Promise<boolean>,
+  startReview?: () => boolean,
 ): Promise<void> {
   mkdirSync(stateDir, { recursive: true });
   const snaps = await fetchSnapshots(gh, config);
+  if (startReview) {
+    const path = join(stateDir, "poke-review.json");
+    let started: ReviewsStarted = {};
+    try {
+      started = JSON.parse(readFileSync(path, "utf8")) as ReviewsStarted;
+    } catch {
+      // the first poke, or an unreadable record: every waiting step is due
+    }
+    const r = reviewDue(config, snaps, started, new Date());
+    if (r.due && startReview()) writeFileSync(path, JSON.stringify(r.started, null, 2) + "\n");
+  }
   for (const { role, at } of feedbackDue(config, snaps)) {
     const seenPath = join(stateDir, `poke-${role}`);
     const seen = existsSync(seenPath) ? readFileSync(seenPath, "utf8").trim() : "";

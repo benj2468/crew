@@ -36,7 +36,7 @@ commands:
   status   list open agent PRs with their loop state
   dry-run review | work <role> | poke
            what that pass would do next; reads GitHub, changes nothing
-  work <role>  the review pass, one authoring session for <role>, the review pass again
+  work <role>  one authoring session for <role>, then the review pass if a PR is waiting
   review       the review pass: drive every waiting agent PR through review
   sweep        the reviewer's sweep over whatever the loop missed
   poke [--unit-prefix crew-<project>-]
@@ -155,6 +155,7 @@ async function cmdDryRun(config: Config, args: string[]): Promise<number> {
   if (mode === "poke") {
     const due = feedbackDue(config, snaps);
     if (due.length === 0) console.log("no role has a human's comment to answer");
+    console.log(planReview(config, snaps).length ? "a review pass has PRs waiting" : "no PR is waiting for a review pass");
     for (const d of due) console.log(`${config.roles[d.role]?.title ?? d.role}: a human has the last word (newest ${d.at})`);
     return 0;
   }

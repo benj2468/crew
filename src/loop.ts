@@ -401,16 +401,15 @@ export async function runReview(config: Config, ports: LoopPorts): Promise<void>
 }
 
 /**
- * `work <role>`: the review pass (so waiting reviews don't go stale), the
- * role's own session, then the review pass again for whatever it opened or
- * pushed. At its WIP limit with no PR where a human has the last word, the
- * role's session is skipped: it could only conclude there is nothing to do.
+ * `work <role>`: the role's own session, and nothing else. Whatever it opens
+ * or pushes is picked up by the review pass crew starts when the turn ends
+ * (`runThenReview`). At its WIP limit with no PR where a human has the last
+ * word, the session is skipped: it could only conclude there is nothing to do.
  *
  * @throws if `role` is not an author role.
  */
 export async function runWork(config: Config, ports: LoopPorts, role: string): Promise<void> {
   if (config.roles[role]?.kind !== "author") throw new Error(`${role} is not an author role`);
-  await runReview(config, ports);
   const mine = (await ports.snapshots()).filter((s) => agentRoleOf(config, s) === role);
   const open = mine.length;
   const atLimit = open >= config.limits.wipPerRole;
@@ -419,7 +418,6 @@ export async function runWork(config: Config, ports: LoopPorts, role: string): P
     return;
   }
   await ports.session({ mode: "work", role, open });
-  await runReview(config, ports);
 }
 
 /** The reviewer's sweep: one session over whatever the loop missed. */

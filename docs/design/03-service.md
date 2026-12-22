@@ -59,7 +59,21 @@ Every `pollSeconds` (30) the service:
      `journalctl --user -u` work as before.
    - It gets `RuntimeMaxSec=<timeout>`, and only the environment a run needs
      (`jobEnv`), never the operator's GitHub tokens.
-4. Does `poke` in-process, starting the waiting role's unit the same way.
+4. Does `poke` in-process, starting the waiting role's unit the same way,
+   and `<unitPrefix>review` when a PR is waiting for a review pass.
+
+**Only agents' turns are scheduled (2026-12-22).** Reviewing and fixing
+follow from events. `crew work <role>` runs that role's session and, still
+holding the lock, a review pass if any PR is then waiting, so what the agent
+opened goes straight to the reviewer. The pass is a run of its own. Within
+it the hand-offs are immediate: a peer runs as soon as the reviewer asks for
+it, and the author answers changes. Poke covers what no turn's end does: a
+human's push or hand-back, or a pass that died. It starts a pass at once for
+anything new, but retries a step that a pass left unchanged only hourly, so a
+session that keeps failing is not paid for every three minutes. Before this,
+every turn ran the review pass before and after its own session, which put
+the team's reviews in whichever agent's run came next and held up its work.
+A project without `poke` in its schedule still gets the pass after each turn.
 
 Runs still take crew's own lock, so the service only decides when to start
 them; everything a run does is unchanged. On a host with no systemd user

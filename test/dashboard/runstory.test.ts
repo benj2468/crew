@@ -67,6 +67,13 @@ describe("runStory", () => {
     expect(st.after.map((t) => [t.pr, t.end])).toEqual([[10, { kind: "closed" }]]);
   });
 
+  it("hands what a turn opened to the review pass, which is a run of its own", () => {
+    const turn = runStory(run("work-backend", [...session("backend", "Mode: work", "opened #9"), "done"]));
+    expect(turn).toMatchObject({ before: [], after: [], own: { kind: "ran", thread: { pr: 9, end: { kind: "to-review" } } } });
+    const pass = runStory(run("review", [...session("principal", "Mode: review 9 round=1/3 restarts=0/1", "reviewed #9 approve"), "#9 → crew::approved"]));
+    expect(pass).toMatchObject({ owner: null, own: null, before: [{ pr: 9, end: { kind: "label" } }] });
+  });
+
   it("says why the owner's session did not run", () => {
     const review = session("principal", "Mode: review 7 round=1/3 restarts=0/1", "reviewed #7 approve");
     const limit = runStory(run("work-backend", [...review, "backend is at the WIP limit (2/2) with no unanswered feedback; nothing to do"]));

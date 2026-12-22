@@ -446,18 +446,14 @@ describe("runReview: peer reviews", () => {
 });
 
 describe("runWork", () => {
-  it("runs the author, then reviews what it opened", async () => {
-    const gh = new FakeGitHub([]).script(
-      (_t, g) => {
-        g.add({ number: 7, labels: [], headRefName: "crew/backend/new" });
-        return { kind: "opened", pr: 7 };
-      },
-      approve(7),
-    );
+  it("runs only the author: other PRs waiting for review are the review pass's", async () => {
+    const gh = new FakeGitHub([{ number: 3, headRefName: "crew/security/x", labels: ["crew::security", L.needsReview] }]).script((_t, g) => {
+      g.add({ number: 7, labels: [], headRefName: "crew/backend/new" });
+      return { kind: "opened", pr: 7 };
+    });
     await runWork(c, gh, "backend");
-    expect(gh.tasks[0]).toEqual({ mode: "work", role: "backend", open: 0 });
-    expect(modes(gh)).toEqual(["work", "review"]);
-    expect(gh.labelsOf(7)).toEqual(["crew::approved", "crew::backend"]);
+    expect(gh.tasks).toEqual([{ mode: "work", role: "backend", open: 0 }]);
+    expect(gh.labelsOf(3)).toEqual(["crew::needs-review", "crew::security"]);
   });
 
   it("starts no session at the WIP limit with nothing of the human's to answer", async () => {

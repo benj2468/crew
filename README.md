@@ -12,7 +12,7 @@ npm install
 npm run crew -- check  --root <control-repo> [--config <crew.yaml>]   # validate prompts and gates
 npm run crew -- status --root <control-repo> [--config <crew.yaml>]   # open agent PRs and their loop state
 npm run crew -- dry-run    review | work <role> | poke                # what the loop would do next; changes nothing
-npm run crew -- work <role> --root <control-repo>                      # review pass, one authoring session, review pass
+npm run crew -- work <role> --root <control-repo>                      # one authoring session, then a review pass if a PR is waiting
 npm run crew -- review     --root <control-repo>                      # drive every waiting agent PR through review
 npm run crew -- sweep      --root <control-repo>                      # the reviewer's daily sweep
 npm run crew -- poke       --root <control-repo> [--unit-prefix <p>]  # start <p><role>.service for roles a human is waiting on
@@ -65,7 +65,9 @@ schedule:
 
 The service fetches each repo every few minutes, starts each due run as a
 transient user unit `<unitPrefix><key>` (an author runs `crew work <role>`,
-`review` and `sweep` run themselves), and pokes in-process. `crew service
+`review` and `sweep` run themselves), and pokes in-process. Only the agents'
+turns need a slot: a review pass starts by itself when a turn ends, or poke
+finds, a PR waiting for one. `crew service
 --plan` shows each project's next runs and starts nothing. See
 [design 03](docs/design/03-service.md).
 

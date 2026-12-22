@@ -240,7 +240,7 @@ export function describeSchedule(p: ServiceProject, config: Config, now: Date): 
       const job = jobFor(p, config, key);
       const what =
         job.kind === "poke"
-          ? "poke: start a role's unit when a human is waiting on it"
+          ? "poke: start a role when a human is waiting on it, and a review pass when a PR is"
           : `${job.args.slice(0, job.args[0] === "work" ? 2 : 1).join(" ")}  (${job.unit})`;
       return `  ${time}  ${key.padEnd(width)}  ${what}`;
     });

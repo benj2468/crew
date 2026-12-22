@@ -147,6 +147,7 @@ function endWords(c: StoryContext, t: Thread): SafeHtml | null {
   if (!e) return null;
   if (e.kind === "human") return html`<b>you</b> <span class="quiet">(${reasonPhrases(e.reason).join("; ")})</span>`;
   if (e.kind === "closed") return html`closed`;
+  if (e.kind === "to-review") return html`review pass`;
   const L = c.config.labels;
   if (e.label === L.approved) return html`ready to merge`;
   if (e.label === L.changes) return html`back to <span class="who">${c.owners.get(t.pr) ?? "its author"}</span>`;
@@ -208,9 +209,9 @@ function runTitle(command: string): string {
 }
 
 const RUN_HELP =
-  "A run is one agent's turn, but it looks after the whole team's pull requests. " +
-  "It first moves every open one along, whoever wrote it, then does the agent's own work, then reviews what is new. " +
-  "Each line follows one pull request; the arrows show who had it next.";
+  "An agent's turn is its own work, on its schedule. A review pass is the whole team's: it starts by itself when a pull request " +
+  "is waiting, and takes each one through review and fixes. Each line follows one pull request; the arrows show who had it next. " +
+  "(Older turns also held the team's reviews, before and after the agent's own work.)";
 
 /** `/runs`: cost per day, and every run. */
 export function runsPage(d: RunsData): SafeHtml {

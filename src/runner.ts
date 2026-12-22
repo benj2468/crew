@@ -51,7 +51,7 @@ export interface RunOptions {
 }
 
 /** How long a run waits out one GitHub rate limit before failing: nobody asks again for it until its next slot. */
-const RATE_LIMIT_WAIT_MS = 10 * 60_000;
+export const RATE_LIMIT_WAIT_MS = 10 * 60_000;
 
 const git = (dir: string, ...args: string[]) =>
   execFileSync("git", ["-C", dir, ...args], {

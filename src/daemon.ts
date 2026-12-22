@@ -148,12 +148,12 @@ class Project {
     }
   }
 
-  launch(launcher: Launcher, unit: string, args: string[], why: string): boolean {
+  launch(launcher: Launcher, unit: string, args: string[], why: string): "started" | "running" | "failed" {
     const what = args[0] === "work" ? `work ${args[1]}` : args[0]!;
     const out = launcher.start(unit, `crew ${this.p.name}: ${what}`, this.p.timeout, args);
     if (out === "started") this.log(`${why}: started ${unit} (${what})`);
     if (out === "running") this.log(`${why}: ${unit} is still running or queued; not starting another`);
-    return out !== "failed";
+    return out;
   }
 
   async poke(config: Config, launcher: Launcher): Promise<void> {
@@ -161,7 +161,10 @@ class Project {
     try {
       await poke(config, this.p.stateDir, await this.#gh.access, (role, at) => {
         const job = jobFor(this.p, config, role);
-        return job.kind === "run" && this.launch(launcher, job.unit, job.args, `poke (a human commented at ${at})`);
+        return job.kind === "run" && this.launch(launcher, job.unit, job.args, `poke (a human commented at ${at})`) !== "failed";
+      }, () => {
+        const job = jobFor(this.p, config, "review");
+        return job.kind === "run" && this.launch(launcher, job.unit, job.args, "poke (a PR is waiting for review)") === "started";
       });
     } catch (e) {
       this.#gh = undefined;

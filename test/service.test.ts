@@ -223,7 +223,7 @@ describe("describeSchedule", () => {
     const p = parsed("projects:\n  - repo: acme/app\n").projects[0]!;
     expect(describeSchedule(p, cfg(doc), at(8, 19))).toEqual([
       "  08:20  backend  work backend  (crew-app-backend)",
-      "  08:21  poke     poke: start a role's unit when a human is waiting on it",
+      "  08:21  poke     poke: start a role when a human is waiting on it, and a review pass when a PR is",
       "  23:30  sweep    sweep  (crew-app-sweep)",
     ]);
   });
