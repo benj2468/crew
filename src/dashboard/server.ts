@@ -19,7 +19,8 @@ import type { GhData } from "./ghdata.js";
 import { homePage, projectsPage, rolePage, type ProjectListing } from "./home.js";
 import { raw, type SafeHtml } from "./html.js";
 import { lanesView } from "./lanesview.js";
-import { agentCards, buildAttention, buildFeed, configNotes, currentRuns, roleReport, type DiskSpace, type OverviewInput } from "./overview.js";
+import { agentCards, buildAttention, buildFeed, configNotes, currentRuns,
+  liveRunId, roleReport, type DiskSpace, type OverviewInput } from "./overview.js";
 
 /**
  * Free space on the filesystem holding `path` (the control repo's checkout,
@@ -329,13 +330,14 @@ function projectApp(opts: DashboardOptions): ProjectApp {
       const filter: { role?: string; result?: string } = {};
       if (role) filter.role = role;
       if (result) filter.result = result;
-      return page("Runs", "/runs", runsPage({ config, now, runs, roleOf, owners, filter, costByDay, total: all.length }));
+      return page("Runs", "/runs", runsPage({ config, now, runs, roleOf, owners, liveRun: liveRunId(config, all, now), filter, costByDay, total: all.length }));
     }
     if ((m = /^\/runs\/(\d{4}-\d{2}-\d{2}\/[^/]+)$/.exec(path)) && method === "GET") {
       const run = await opts.runs.getRun(m[1]!);
       if (!run) throw new HttpError(404, "no such run");
-      const owners = prOwners(config, await opts.runs.listRuns(), []);
-      return page(`Run ${run.id}`, "/runs", runPage(config, run, (a) => agentToRole(config, a), now, owners));
+      const all = await opts.runs.listRuns();
+      const owners = prOwners(config, all, []);
+      return page(`Run ${run.id}`, "/runs", runPage(config, run, (a) => agentToRole(config, a), now, owners, liveRunId(config, all, now)));
     }
     if ((m = /^\/runs\/(\d{4}-\d{2}-\d{2}\/[^/]+)\/([^/]+)$/.exec(path)) && method === "GET") {
       const text = await opts.runs.readTranscript(m[1]!, m[2]!);

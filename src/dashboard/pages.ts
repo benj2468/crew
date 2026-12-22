@@ -124,6 +124,8 @@ export interface RunsData {
   roleOf: (agent: string) => string | null;
   /** Each PR's author role, from `prOwners`. */
   owners: ReadonlyMap<number, string>;
+  /** The run going on now, if any. */
+  liveRun: string | null;
   filter: { role?: string; result?: string };
   costByDay: Map<string, Record<string, number>>;
   total: number;
@@ -135,6 +137,8 @@ interface StoryContext {
   roleOf: (agent: string) => string | null;
   /** Each PR's author role, where known. */
   owners: ReadonlyMap<number, string>;
+  /** The run going on now, if any. */
+  liveRun: string | null;
 }
 
 /** Where the run left a PR: who has it now. */
@@ -152,7 +156,8 @@ function endWords(c: StoryContext, t: Thread): SafeHtml | null {
 
 /** `who did-what`, linked to the session's transcript when it has one. */
 function sessionStep(c: StoryContext, runId: string, s: Session, what: HtmlValue): SafeHtml {
-  const text = html`<span class="who">${c.roleOf(s.agent) ?? s.agent}</span> ${what}`;
+  const did = s.endedAt === undefined && runId === c.liveRun ? "is on it now" : what;
+  const text = html`<span class="who">${c.roleOf(s.agent) ?? s.agent}</span> ${did}`;
   return s.id ? html`<a href="/runs/${runId}/${s.id}">${text}</a>` : text;
 }
 
@@ -178,6 +183,7 @@ function ownTurn(c: StoryContext, runId: string, own: OwnTurn, fatal: boolean): 
     case "lock-skip":
       return html`<p class="turn quiet">skipped: another run held the lock</p>`;
     case "not-reached":
+      if (runId === c.liveRun) return html`<p class="turn quiet">up next, once the pull requests above are done</p>`;
       return html`<p class="turn quiet">${fatal ? "not reached: the run stopped on an error" : "not reached"}</p>`;
   }
 }
@@ -218,7 +224,7 @@ export function runsPage(d: RunsData): SafeHtml {
 <label>Result <select name="result">${["", ...RESULT_KINDS].map((r) => opt(r, d.filter.result))}</select></label> <button>Show</button></form>
 <p class="quiet">${d.runs.length} of ${d.total} runs${d.runs.length > 200 ? ", the newest 200 shown" : ""}.</p>
 <table><thead><tr><th>When</th><th>Run</th><th>What happened</th><th>Cost</th></tr></thead><tbody>${d.runs.slice(0, 200).map((r) => {
-    return html`<tr><td class="nw">${runLink(r.id, when(r.startedAt, d.now))}</td><td class="nw">${runTitle(r.command)}</td>
+    return html`<tr><td class="nw">${runLink(r.id, when(r.startedAt, d.now))}</td><td class="nw">${runTitle(r.command)}${r.id === d.liveRun ? html`<br><span class="quiet">running now</span>` : ""}</td>
 <td>${storyBlock(d, r)}</td>
 <td class="num">${r.costUsd ? usd(r.costUsd) : ""}</td></tr>`;
   })}</tbody></table>
@@ -236,10 +242,11 @@ export function runPage(
   roleOf: (agent: string) => string | null,
   now: Date,
   owners: ReadonlyMap<number, string> = prOwners(config, [r], []),
+  liveRun: string | null = null,
 ): SafeHtml {
   return html`<h1>${runTitle(r.command)}, ${when(r.startedAt, now)}</h1>
 <p class="lede">${r.sessions.length ? `${r.sessions.length} session${r.sessions.length === 1 ? "" : "s"}, ${usd(r.costUsd)} API-equivalent.` : "No agent sessions."}</p>
-<section><h2>What happened</h2><p class="quiet">${RUN_HELP}</p>${storyBlock({ config, roleOf, owners }, r)}</section>
+<section><h2>What happened</h2><p class="quiet">${RUN_HELP}</p>${storyBlock({ config, roleOf, owners, liveRun }, r)}</section>
 ${r.sessions.length ? html`<h2>Every session, in the order they ran</h2>` : ""}
 ${r.sessions.map((s) => {
     const role = roleOf(s.agent);

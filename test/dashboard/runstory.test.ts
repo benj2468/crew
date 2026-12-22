@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { liveRunId } from "../../src/dashboard/overview.js";
 import { runsPage } from "../../src/dashboard/pages.js";
 import { parseLoopLog, type Run } from "../../src/dashboard/runs.js";
 import { runStory, stepWords, type Thread } from "../../src/dashboard/runstory.js";
@@ -97,6 +98,7 @@ describe("runsPage", () => {
       runs: [TURN],
       roleOf: (a) => agentToRole(c, a),
       owners: prOwners(c, [TURN], []),
+      liveRun: null,
       filter: {},
       costByDay: new Map(),
       total: 1,
@@ -106,5 +108,35 @@ describe("runsPage", () => {
     expect(text).toMatch(/#7 by security principal asked for changes\s?security pushed changes\s?principal approved/);
     expect(text).toContain("you (the reviewer judged it outside its lane)");
     expect(text).toContain("back to backend");
+  });
+
+  it("says a live run has yet to get to the owner's work, and an abandoned one never did", () => {
+    const c = cfg(baseDoc());
+    const live = run("work-backend", ["→ principal (opus): Mode: review 7 round=1/3 restarts=0/1"]);
+    const page = (liveRun: string | null) =>
+      runsPage({ config: c, now: new Date(), runs: [live], roleOf: (a) => a, owners: new Map(), liveRun, filter: {}, costByDay: new Map(), total: 1 }).value;
+    expect(page(live.id)).toMatch(/is on it now[\s\S]*up next, once the pull requests above are done/);
+    expect(page(null)).toMatch(/has not finished[\s\S]*not reached/);
+  });
+});
+
+describe("liveRunId", () => {
+  const c = cfg(baseDoc());
+  const soon = new Date("2026-12-22T17:20:00Z");
+  const review = session("principal", "Mode: review 7 round=1/3 restarts=0/1", "reviewed #7 approve");
+
+  it("is the newest run until it logs its end, even between sessions", () => {
+    const r = run("work-backend", review);
+    expect(liveRunId(c, [r], soon)).toBe(r.id);
+    expect(liveRunId(c, [run("work-backend", [...review, "done"])], soon)).toBeNull();
+    expect(liveRunId(c, [run("work-backend", ["FATAL: x"])], soon)).toBeNull();
+    expect(liveRunId(c, [], soon)).toBeNull();
+  });
+
+  it("gives up on a run silent past the session limit, or one a later run followed", () => {
+    const r = run("work-backend", review);
+    expect(liveRunId(c, [r], new Date("2026-12-23T17:20:00Z"))).toBeNull();
+    const later = { ...run("work-security", [...review, "done"]), startedAt: "2026-12-22T17:10:00.000Z" };
+    expect(liveRunId(c, [later, r], soon)).toBeNull();
   });
 });

@@ -366,6 +366,21 @@ function liveSessions(input: OverviewInput): Set<Session> {
   return live;
 }
 
+/**
+ * The id of the run going on now, between sessions included, or null. Runs
+ * hold the project's lock, so only the newest can be live; it is until it
+ * logs `done` or a fatal error, or has been silent past the session limit
+ * (its orchestrator was killed).
+ */
+export function liveRunId(config: Config, runs: readonly Run[], now: Date): string | null {
+  const held = runs.filter((r) => !r.events.some((e) => e.kind === "lock-skip"));
+  if (!held.length) return null;
+  const run = held.reduce((a, b) => (ms(b.startedAt) > ms(a.startedAt) ? b : a));
+  if (run.events.some((e) => e.kind === "fatal" || (e.kind === "other" && e.text === "done"))) return null;
+  const last = Math.max(ms(run.startedAt), ...run.events.map((e) => ms(e.at)), ...run.sessions.map((s) => ms(s.endedAt ?? s.startedAt)));
+  return now.getTime() - last < durationMs(config.limits.runTimeout) ? run.id : null;
+}
+
 /** A run with a session still going, for "Running now". */
 export interface CurrentRun {
   runId: string;
