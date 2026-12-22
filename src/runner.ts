@@ -50,6 +50,9 @@ export interface RunOptions {
   tokenCommand?: string[];
 }
 
+/** How long a run waits out one GitHub rate limit before failing: nobody asks again for it until its next slot. */
+const RATE_LIMIT_WAIT_MS = 10 * 60_000;
+
 const git = (dir: string, ...args: string[]) =>
   execFileSync("git", ["-C", dir, ...args], {
     encoding: "utf8",
@@ -120,7 +123,10 @@ export class Run implements LoopPorts {
       run.log("warn: no systemd user manager (enable linger); running without a memory cap");
     }
 
-    run.#access = await configAccess(config);
+    run.#access = await configAccess(config, {
+      maxWaitMs: RATE_LIMIT_WAIT_MS,
+      onWait: (ms) => run.log(`GitHub rate limit: waiting ${Math.ceil(ms / 1000)} s`),
+    });
     if (config.github.app) {
       if (!opts.tokenCommand) throw new Error("the config names an App, but no token command was given");
       const binDir = join(run.runDir, "bin");

@@ -14,6 +14,7 @@ import { installationsFor, loadAppCredentials, resolveAppDir, type AppCredential
 import type { Config } from "./config.js";
 import type { ReviewPost } from "./markers.js";
 import { agentRoleOf, type PrSnapshot } from "./status.js";
+import { throttledFetch, type ThrottleOptions } from "./throttle.js";
 import { classifyPost, isTrustedLogin } from "./trust.js";
 import type { Board } from "./prompt.js";
 
@@ -138,12 +139,12 @@ export function toSnapshot(
  * set, else whatever `gh auth token` prints. M2 replaces this with the
  * GitHub App's installation token.
  */
-export function operatorOctokit(): Octokit {
+export function operatorOctokit(throttle: ThrottleOptions = {}): Octokit {
   const auth =
     process.env.GH_TOKEN ||
     process.env.GITHUB_TOKEN ||
     execFileSync("gh", ["auth", "token"], { encoding: "utf8" }).trim();
-  return new Octokit({ auth });
+  return new Octokit({ auth, request: { fetch: throttledFetch(throttle) } });
 }
 
 /** A GitHub client per project repo, and who it acts as. */
@@ -162,7 +163,7 @@ export interface GitHubAccess {
  *
  * @throws listing every repo the App is not installed on, with the URL to fix it.
  */
-export async function appAccess(config: Config, creds: AppCredentials): Promise<GitHubAccess> {
+export async function appAccess(config: Config, creds: AppCredentials, throttle: ThrottleOptions = {}): Promise<GitHubAccess> {
   // A 404 from the installation lookup is an expected answer ("not installed"), so the
   // request log is silenced here; every other failure still throws and is reported.
   const quiet = { debug() {}, info() {}, warn: console.warn, error() {} };
@@ -170,6 +171,7 @@ export async function appAccess(config: Config, creds: AppCredentials): Promise<
     authStrategy: createAppAuth,
     auth: { appId: creds.id, privateKey: creds.privateKey },
     log: quiet,
+    request: { fetch: throttledFetch(throttle) },
   });
   const { data: app } = await asApp.rest.apps.getAuthenticated();
   if (!app) throw new Error(`GitHub returned no App for id ${creds.id}`);
@@ -193,7 +195,11 @@ export async function appAccess(config: Config, creds: AppCredentials): Promise<
   for (const id of new Set(found.installations.values())) {
     clients.set(
       id,
-      new Octokit({ authStrategy: createAppAuth, auth: { appId: creds.id, privateKey: creds.privateKey, installationId: id } }),
+      new Octokit({
+        authStrategy: createAppAuth,
+        auth: { appId: creds.id, privateKey: creds.privateKey, installationId: id },
+        request: { fetch: throttledFetch(throttle) },
+      }),
     );
   }
   return {
@@ -210,17 +216,19 @@ export async function appAccess(config: Config, creds: AppCredentials): Promise<
 /**
  * GitHub access for `config`: as its App when it names one (credentials from
  * `$CREW_APP_DIR` or `~/.config/crew/apps/<slug>/`), else as the operator.
+ * Every client caps its requests in flight; `throttle.maxWaitMs` also has it
+ * wait out a rate limit rather than fail.
  */
-export async function configAccess(config: Config): Promise<GitHubAccess> {
+export async function configAccess(config: Config, throttle: ThrottleOptions = {}): Promise<GitHubAccess> {
   const slug = config.github.app;
-  if (!slug) return operatorAccess();
+  if (!slug) return operatorAccess(throttle);
   const dir = resolveAppDir(slug, process.env, homedir());
-  return appAccess(config, loadAppCredentials(dir, slug, (p) => readFileSync(p, "utf8")));
+  return appAccess(config, loadAppCredentials(dir, slug, (p) => readFileSync(p, "utf8")), throttle);
 }
 
 /** Access as the operator (`gh` login or `GH_TOKEN`), for configs that name no App. */
-export async function operatorAccess(): Promise<GitHubAccess> {
-  const octokit = operatorOctokit();
+export async function operatorAccess(throttle: ThrottleOptions = {}): Promise<GitHubAccess> {
+  const octokit = operatorOctokit(throttle);
   const { data } = await octokit.rest.users.getAuthenticated();
   return { forRepo: () => octokit, login: data.login };
 }
