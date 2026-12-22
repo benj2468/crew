@@ -85,7 +85,11 @@ export function resultTag(r: SessionResult): SafeHtml {
     r.kind === "reviewed"
       ? r.verdict === "approve"
         ? `approved #${r.pr}`
-        : `asked for changes on #${r.pr}`
+        : r.verdict === "reject"
+          ? `rejected #${r.pr}`
+          : r.verdict === "changes"
+            ? `asked for changes on #${r.pr}`
+            : `peer-reviewed #${r.pr}`
       : r.kind === "opened"
         ? `opened #${r.pr}`
         : r.kind === "updated"

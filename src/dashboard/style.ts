@@ -292,7 +292,19 @@ form.editor label.wide{grid-column:1/-1}
 pre.diff{padding:.4rem 0}pre.diff span{display:block;padding:0 .9rem}
 pre.diff .a{background:var(--add)}pre.diff .d{background:var(--del)}pre.diff .h{background:var(--hunk);color:var(--muted)}pre.diff .f{color:var(--muted)}
 .session{border-top:1px solid var(--rule)}
-.session h2{font-size:1.05rem;margin:1.2rem 0 .3rem}
+.session h3{font-size:1.05rem;margin:1.2rem 0 .3rem}
+
+/* A run's story: phases, and in each, one line of hand-offs per pull request. */
+.story{display:grid;gap:.6rem}
+.phase-name{margin:0 0 .1rem;font-size:.82rem;font-weight:600;color:var(--muted)}
+.turn{margin:0}
+.thread{display:grid;grid-template-columns:8.5rem minmax(0,1fr);gap:0 .8rem;padding:.12rem 0}
+.thread .pr{margin:0;white-space:nowrap}
+.story .who{font-weight:600}
+ol.baton{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap}
+ol.baton li+li::before{content:"→";margin:0 .45rem;color:var(--muted)}
+ol.baton a,.turn a{text-decoration:none}
+ol.baton a:hover,.turn a:hover{text-decoration:underline}
 .transcript>*{margin:.55rem 0}
 .t-init,.t-final{padding:.6rem .9rem;background:var(--card);border:1px solid var(--rule);border-radius:6px}
 .t-final.bad{border-color:var(--bad)}
@@ -301,7 +313,7 @@ pre.diff .a{background:var(--add)}pre.diff .d{background:var(--del)}pre.diff .h{
 pre.t-text{font-family:var(--serif);font-size:.95rem;border:none;background:transparent;padding:0 0 0 1rem;border-left:2px solid var(--rule);border-radius:0}
 
 @media (max-width:40rem){
-  ul.events li{grid-template-columns:1fr;gap:0}
+  ul.events li,.thread{grid-template-columns:1fr;gap:0}
   h2{margin-top:2rem}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}

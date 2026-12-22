@@ -92,6 +92,7 @@ export function taskPhrase(task: string): string {
   if ((m = /^Mode: review (\d+)(?: round=(\d+)\/(\d+))?/.exec(task))) {
     return m[2] ? `reviewing #${m[1]} (round ${m[2]} of ${m[3]})` : `reviewing #${m[1]}`;
   }
+  if ((m = /^Mode: peer-review (\d+)/.exec(task))) return `giving a peer review on #${m[1]}`;
   if (/^Mode: sweep\b/.test(task)) return "sweeping for anything the loop missed";
   return task;
 }
@@ -114,10 +115,10 @@ export function reasonPhrases(text: string): string[] {
       }
       if (/^it touches keys, credentials or the wire/.test(c)) return "it touches keys, credentials or the wire format";
       if ((m = /^it has had (\d+) review rounds/.exec(c))) return `it hit the cap of ${m[1]} review rounds`;
-      if (/^the principal handed it to \S+ after/.test(c)) return "the reviewer handed it to you to decide";
-      if (/^the principal asked to restart again/.test(c)) return "the reviewer wanted another restart, but none are left";
+      if (/^the \S+ handed it to (?:a human|\S+) (?:after|on round)/.test(c)) return "the reviewer handed it to you to decide";
+      if (/^the \S+ asked to restart again/.test(c)) return "the reviewer wanted another restart, but none are left";
       if ((m = /^the author is blocked \((.*)\)$/.exec(c))) return `the author is blocked: ${m[1]}`;
-      if (/^the principal's run posted no verdict marker/.test(c)) return "the review run left no verdict";
+      if (/^the \S+'s run posted no verdict marker/.test(c)) return "the review run left no verdict";
       return c;
     });
 }

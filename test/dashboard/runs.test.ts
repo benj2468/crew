@@ -12,6 +12,7 @@ describe("parseResult", () => {
     expect(parseResult("RESULT: reviewed #156 approve")).toEqual({ kind: "reviewed", pr: 156, verdict: "approve" });
     expect(parseResult("RESULT: reviewed #156 reject")).toEqual({ kind: "reviewed", pr: 156, verdict: "reject" });
     expect(parseResult("RESULT: reviewed #9 changes")).toEqual({ kind: "reviewed", pr: 9, verdict: "changes" });
+    expect(parseResult("RESULT: reviewed #9")).toEqual({ kind: "reviewed", pr: 9 }); // a peer review
     expect(parseResult("RESULT: blocked needs a board to test on")).toEqual({ kind: "blocked", reason: "needs a board to test on" });
   });
 
@@ -112,6 +113,19 @@ describe("parseLoopLog", () => {
     expect(p.events.map((e) => e.kind)).toEqual(["wip-limit", "lock-skip", "fatal", "warn", "restart"]);
     expect(p.events[0]).toMatchObject({ agent: "routing-engineer" });
     expect(p.events[4]).toMatchObject({ pr: 12 });
+  });
+
+  it("reads crew's own wording of flags and restarts", () => {
+    const p = parseLoopLog(
+      [
+        "2026-12-22T17:37:35.522Z [work marketing] #482 flagged for a human: the principal-engineer judged it outside the routing-engineer lane",
+        "2026-12-22T17:38:35.522Z [work marketing] #12: the principal-engineer restarted the review cycle (1/1)",
+      ].join("\n"),
+    );
+    expect(p.events).toMatchObject([
+      { kind: "flagged", pr: 482, text: "the principal-engineer judged it outside the routing-engineer lane" },
+      { kind: "restart", pr: 12 },
+    ]);
   });
 
   it("leaves a session that never ended open, with result none", () => {

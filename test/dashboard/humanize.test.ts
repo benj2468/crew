@@ -90,6 +90,7 @@ describe("taskPhrase", () => {
     expect(taskPhrase("Mode: respond 133")).toBe("answering review on #133");
     expect(taskPhrase("Mode: notes 134 final=no. Fix small notes")).toBe("fixing review notes on #134");
     expect(taskPhrase("Mode: review 156 round=1/3 restarts=0/1")).toBe("reviewing #156 (round 1 of 3)");
+    expect(taskPhrase("Mode: peer-review 156")).toBe("giving a peer review on #156");
     expect(taskPhrase("Mode: sweep")).toBe("sweeping for anything the loop missed");
     expect(taskPhrase("something else")).toBe("something else");
   });
@@ -112,6 +113,9 @@ describe("reasonPhrases", () => {
     ]);
     expect(reasonPhrases("the author is blocked (needs a board)")).toEqual(["the author is blocked: needs a board"]);
     expect(reasonPhrases("the principal's run posted no verdict marker")).toEqual(["the review run left no verdict"]);
+    expect(reasonPhrases("the principal-engineer handed it to a human on round 1. Its latest review says what needs deciding")).toEqual([
+      "the reviewer handed it to you to decide",
+    ]);
     expect(reasonPhrases("something new")).toEqual(["something new"]);
   });
 });

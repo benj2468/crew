@@ -143,7 +143,7 @@ in the control repo as a new file, with a warning, because that is where
 | `/` | Home: what needs you with what is running now beside it, the team (one card per agent), what happened since your last visit, links onward. Reloads itself every 60 s. |
 | `/roles/<name>` | How this agent is doing and what to change, then its log entry, open PRs, sessions (folded), the full effective prompt (each part folded) and config (folded). |
 | `/prs` | The PR pipeline, grouped by what it waits on, in words ("Waiting for you", "Changes requested"). |
-| `/runs`, `/runs/<date>/<run>`, `/runs/<date>/<run>/<session>` | Runs, one run's sessions and decisions in words, a session's transcript. Cost per day is folded. |
+| `/runs`, `/runs/<date>/<run>`, `/runs/<date>/<run>/<session>` | Runs, each told as whose turn it was and, per pull request, who handed it to whom (`runstory.ts`); one run's sessions and decisions in words; a session's transcript. Cost per day is folded. |
 | `/lanes` | Each author's lane, as the reviewer reads it, and the files each gate covers at the ref. |
 | `/config` | Models, budgets, schedules (in words, cron on the side), limits, gates, and `crew check`'s notes. |
 | `/roles/<name>/edit`, `/roles/new` | The editor. **Preview** validates; **Propose** records or opens the PR. |

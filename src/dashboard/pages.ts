@@ -14,12 +14,14 @@ import type { LoopState, PrStatus } from "../status.js";
 import { unifiedDiff } from "./diff.js";
 import type { RoleEdit } from "./edit.js";
 import { describeCron, modelName, reasonPhrases, stateWords, taskPhrase } from "./humanize.js";
-import { html, type SafeHtml } from "./html.js";
+import { html, type HtmlValue, type SafeHtml } from "./html.js";
 import type { LanesView } from "./lanesview.js";
 import type { ConfigNotes } from "./overview.js";
 import type { EditPreview } from "./preview.js";
 import type { Proposal, RecordedCall, Submitted } from "./proposal.js";
 import { RESULT_KINDS, type Run, type RunDetail, type Session } from "./runs.js";
+import { runStory, stepWords, type OwnTurn, type Thread } from "./runstory.js";
+import { prOwners } from "./stats.js";
 import type { Transcript } from "./transcript.js";
 import { fmtTime, freshness, prLink, problemList, resultTag, roleLink, runLink, usd, when, type GhState } from "./ui.js";
 
@@ -120,22 +122,89 @@ export interface RunsData {
   now: Date;
   runs: Run[];
   roleOf: (agent: string) => string | null;
+  /** Each PR's author role, from `prOwners`. */
+  owners: ReadonlyMap<number, string>;
   filter: { role?: string; result?: string };
   costByDay: Map<string, Record<string, number>>;
   total: number;
 }
 
-function sessionLine(runId: string, s: Session, roleOf: (agent: string) => string | null): SafeHtml {
-  const who = roleOf(s.agent) ?? s.agent;
-  const body = html`<span class="who">${who}</span> ${resultTag(s.result)}`;
-  return html`<div>${s.id ? html`<a href="/runs/${runId}/${s.id}">${body}</a>` : body}</div>`;
+/** What telling a run's story needs besides the run. */
+interface StoryContext {
+  config: Config;
+  roleOf: (agent: string) => string | null;
+  /** Each PR's author role, where known. */
+  owners: ReadonlyMap<number, string>;
 }
 
-const RUN_SKIP: Record<string, string> = {
-  "lock-skip": "skipped: another run held the lock",
-  "wip-limit": "skipped: at its open-PR limit",
-  fatal: "stopped",
-};
+/** Where the run left a PR: who has it now. */
+function endWords(c: StoryContext, t: Thread): SafeHtml | null {
+  const e = t.end;
+  if (!e) return null;
+  if (e.kind === "human") return html`<b>you</b> <span class="quiet">(${reasonPhrases(e.reason).join("; ")})</span>`;
+  if (e.kind === "closed") return html`closed`;
+  const L = c.config.labels;
+  if (e.label === L.approved) return html`ready to merge`;
+  if (e.label === L.changes) return html`back to <span class="who">${c.owners.get(t.pr) ?? "its author"}</span>`;
+  if (e.label === L.needsReview) return html`waiting for review`;
+  return null;
+}
+
+/** `who did-what`, linked to the session's transcript when it has one. */
+function sessionStep(c: StoryContext, runId: string, s: Session, what: HtmlValue): SafeHtml {
+  const text = html`<span class="who">${c.roleOf(s.agent) ?? s.agent}</span> ${what}`;
+  return s.id ? html`<a href="/runs/${runId}/${s.id}">${text}</a>` : text;
+}
+
+/** One PR's hand-offs on one line: `#480 by ml: principal asked for changes → ml pushed changes → …`. */
+function threadLine(c: StoryContext, runId: string, t: Thread): SafeHtml {
+  const author = c.owners.get(t.pr);
+  const end = endWords(c, t);
+  return html`<div class="thread"><p class="pr">${prLink(c.config, t.pr)}${author ? html` <span class="quiet">by ${author}</span>` : ""}</p>
+<ol class="baton">${t.steps.map((s, i) => {
+    const bad = s.endedAt !== undefined && (s.result.kind === "none" || s.result.kind === "blocked");
+    return html`<li${bad ? html` class="bad"` : ""}>${sessionStep(c, runId, s, stepWords(t.steps, i))}</li>`;
+  })}${end ? html`<li>${end}</li>` : ""}</ol></div>`;
+}
+
+/** How the owner's own turn went. */
+function ownTurn(c: StoryContext, runId: string, own: OwnTurn, fatal: boolean): SafeHtml {
+  switch (own.kind) {
+    case "ran":
+      if (own.thread) return threadLine(c, runId, own.thread);
+      return html`<p class="turn">${sessionStep(c, runId, own.session, stepWords([own.session], 0))}</p>`;
+    case "wip-limit":
+      return html`<p class="turn quiet">skipped: at its open-PR limit</p>`;
+    case "lock-skip":
+      return html`<p class="turn quiet">skipped: another run held the lock</p>`;
+    case "not-reached":
+      return html`<p class="turn quiet">${fatal ? "not reached: the run stopped on an error" : "not reached"}</p>`;
+  }
+}
+
+/** A run as its phases: reviews that were waiting, the owner's own turn, reviews after it. */
+function storyBlock(c: StoryContext, run: Run): SafeHtml {
+  const st = runStory(run);
+  const phase = (title: string, body: HtmlValue) => html`<div class="phase"><p class="phase-name">${title}</p>${body}</div>`;
+  const prs = (title: string, ts: Thread[]) => (ts.length ? phase(title, ts.map((t) => threadLine(c, run.id, t))) : "");
+  const quiet = !st.own && !st.before.length && !st.other.length;
+  return html`<div class="story">${prs(st.own ? "First, the team's open pull requests" : "The team's open pull requests", st.before)}
+${st.own ? phase(`${st.owner}'s own work`, ownTurn(c, run.id, st.own, st.fatal)) : ""}
+${prs("Then, the team's pull requests again", st.after)}
+${st.other.map((s) => html`<p class="turn">${sessionStep(c, run.id, s, stepWords([s], 0))}</p>`)}
+${quiet ? html`<p class="turn quiet">${st.fatal ? "stopped on an error" : "no sessions"}</p>` : ""}</div>`;
+}
+
+/** Whose turn a run was: `ml's turn`, or what the command was. */
+function runTitle(command: string): string {
+  const role = /^work-(.+)$/.exec(command)?.[1];
+  return role ? `${role}'s turn` : command === "review" ? "Review pass" : command === "sweep" ? "Reviewer's sweep" : command;
+}
+
+const RUN_HELP =
+  "A run is one agent's turn, but it looks after the whole team's pull requests. " +
+  "It first moves every open one along, whoever wrote it, then does the agent's own work, then reviews what is new. " +
+  "Each line follows one pull request; the arrows show who had it next.";
 
 /** `/runs`: cost per day, and every run. */
 export function runsPage(d: RunsData): SafeHtml {
@@ -144,15 +213,13 @@ export function runsPage(d: RunsData): SafeHtml {
   const opt = (v: string, cur: string | undefined, label?: string) =>
     html`<option${v === (cur ?? "") ? html` selected` : ""} value="${v}">${label ?? (v || "any")}</option>`;
   return html`<h1>Runs</h1>
+<p class="lede">${RUN_HELP}</p>
 <form method="get" class="filters"><label>Agent <select name="role">${["", ...Object.keys(d.config.roles)].map((r) => opt(r, d.filter.role))}</select></label>
 <label>Result <select name="result">${["", ...RESULT_KINDS].map((r) => opt(r, d.filter.result))}</select></label> <button>Show</button></form>
 <p class="quiet">${d.runs.length} of ${d.total} runs${d.runs.length > 200 ? ", the newest 200 shown" : ""}.</p>
-<table><thead><tr><th>When</th><th>Run</th><th>Sessions</th><th>Sent to you</th><th>Cost</th></tr></thead><tbody>${d.runs.slice(0, 200).map((r) => {
-    const skip = r.events.find((e) => e.kind in RUN_SKIP);
-    const sent = r.events.filter((e) => (e.kind === "escalated" || e.kind === "flagged") && e.pr !== undefined);
-    return html`<tr><td>${runLink(r.id, when(r.startedAt, d.now))}</td><td>${r.command.replace(/^work-/, "")}</td>
-<td>${r.sessions.length ? r.sessions.map((s) => sessionLine(r.id, s, d.roleOf)) : html`<span class="quiet">${skip ? RUN_SKIP[skip.kind] : "no sessions"}</span>`}</td>
-<td>${sent.map((e) => html`<div>${prLink(d.config, e.pr!)} <span class="quiet">${reasonPhrases(e.text).join("; ")}</span></div>`)}</td>
+<table><thead><tr><th>When</th><th>Run</th><th>What happened</th><th>Cost</th></tr></thead><tbody>${d.runs.slice(0, 200).map((r) => {
+    return html`<tr><td class="nw">${runLink(r.id, when(r.startedAt, d.now))}</td><td class="nw">${runTitle(r.command)}</td>
+<td>${storyBlock(d, r)}</td>
 <td class="num">${r.costUsd ? usd(r.costUsd) : ""}</td></tr>`;
   })}</tbody></table>
 <details><summary>Cost per agent per day</summary><p class="quiet">API-equivalent estimates, not charges.</p>
@@ -162,13 +229,21 @@ export function runsPage(d: RunsData): SafeHtml {
   })}</tbody></table></details>`;
 }
 
-/** `/runs/<id>`: one run's sessions and decisions. */
-export function runPage(config: Config, r: RunDetail, roleOf: (agent: string) => string | null, now: Date): SafeHtml {
-  return html`<h1>Run ${r.command.replace(/^work-/, "")}, ${when(r.startedAt, now)}</h1>
+/** `/runs/<id>`: one run's story, then its sessions and decisions in time order. */
+export function runPage(
+  config: Config,
+  r: RunDetail,
+  roleOf: (agent: string) => string | null,
+  now: Date,
+  owners: ReadonlyMap<number, string> = prOwners(config, [r], []),
+): SafeHtml {
+  return html`<h1>${runTitle(r.command)}, ${when(r.startedAt, now)}</h1>
 <p class="lede">${r.sessions.length ? `${r.sessions.length} session${r.sessions.length === 1 ? "" : "s"}, ${usd(r.costUsd)} API-equivalent.` : "No agent sessions."}</p>
+<section><h2>What happened</h2><p class="quiet">${RUN_HELP}</p>${storyBlock({ config, roleOf, owners }, r)}</section>
+${r.sessions.length ? html`<h2>Every session, in the order they ran</h2>` : ""}
 ${r.sessions.map((s) => {
     const role = roleOf(s.agent);
-    return html`<section class="session"><h2>${role ? roleLink(role) : s.agent} was ${taskPhrase(s.task)}</h2>
+    return html`<section class="session"><h3>${role ? roleLink(role) : s.agent} was ${taskPhrase(s.task)}</h3>
 <p>${resultTag(s.result)}${s.result.reason ? html` ${s.result.reason}` : ""} <span class="quiet">${modelName(s.model)}, ${s.costUsd !== undefined ? usd(s.costUsd) : "cost unknown"}, exit ${s.exit ?? "?"}, started ${fmtTime(s.startedAt)}</span></p>
 ${s.id ? html`<p><a href="/runs/${r.id}/${s.id}">Read the transcript</a></p>` : ""}
 ${s.id && r.tasks[s.id] !== undefined ? html`<details><summary>The task it was given</summary><pre>${r.tasks[s.id]}</pre></details>` : ""}

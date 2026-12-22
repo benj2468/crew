@@ -54,7 +54,7 @@ import { BOARD_JS } from "./boardjs.js";
 import { LOGO_SVG } from "./logo.js";
 import { RecordingPrClient, submitProposal, type PrClient, type Proposal, type Submitted } from "./proposal.js";
 import type { RunSource } from "./runs.js";
-import { agentToRole, roleStats } from "./stats.js";
+import { agentToRole, prOwners, roleStats } from "./stats.js";
 import { STYLE } from "./style.js";
 import { parseTranscript } from "./transcript.js";
 import { errorBody, layout, type Chrome, type GhState } from "./ui.js";
@@ -324,16 +324,18 @@ function projectApp(opts: DashboardOptions): ProjectApp {
       const runs = all.filter(
         (r) => (!role && !result) || r.sessions.some((s) => (!role || roleOf(s.agent) === role) && (!result || s.result.kind === result)),
       );
+      const owners = prOwners(config, all, []);
       const costByDay = new Map([...roleStats(config, all)].map(([r, s]) => [r, s.costByDay]));
       const filter: { role?: string; result?: string } = {};
       if (role) filter.role = role;
       if (result) filter.result = result;
-      return page("Runs", "/runs", runsPage({ config, now, runs, roleOf, filter, costByDay, total: all.length }));
+      return page("Runs", "/runs", runsPage({ config, now, runs, roleOf, owners, filter, costByDay, total: all.length }));
     }
     if ((m = /^\/runs\/(\d{4}-\d{2}-\d{2}\/[^/]+)$/.exec(path)) && method === "GET") {
       const run = await opts.runs.getRun(m[1]!);
       if (!run) throw new HttpError(404, "no such run");
-      return page(`Run ${run.id}`, "/runs", runPage(config, run, (a) => agentToRole(config, a), now));
+      const owners = prOwners(config, await opts.runs.listRuns(), []);
+      return page(`Run ${run.id}`, "/runs", runPage(config, run, (a) => agentToRole(config, a), now, owners));
     }
     if ((m = /^\/runs\/(\d{4}-\d{2}-\d{2}\/[^/]+)\/([^/]+)$/.exec(path)) && method === "GET") {
       const text = await opts.runs.readTranscript(m[1]!, m[2]!);

@@ -20,7 +20,7 @@ export interface SessionResult {
   kind: ResultKind;
   /** The PR it opened, updated or reviewed. */
   pr?: number;
-  /** For `reviewed`. */
+  /** For `reviewed`; absent for a peer review, which gives the reviewer input but no verdict. */
   verdict?: "approve" | "changes" | "reject";
   /** For `blocked`: the text after the keyword. */
   reason?: string;
@@ -107,8 +107,9 @@ export interface RunSource {
 /**
  * Parse the text after `←  <agent> exit=N api-equiv=$X ` (or a bare
  * `RESULT: …` line): `noop`, `opened #n`, `updated #n`,
- * `reviewed #n approve|changes|reject`, `blocked <reason>`. Anything else, including
- * `<no RESULT line>` and undefined, is `none`.
+ * `reviewed #n approve|changes|reject` (a peer review: just `reviewed #n`),
+ * `blocked <reason>`. Anything else, including `<no RESULT line>` and
+ * undefined, is `none`.
  */
 export function parseResult(line: string | undefined): SessionResult {
   const m = /RESULT:\s*(.*)$/.exec(line ?? "");
@@ -120,6 +121,7 @@ export function parseResult(line: string | undefined): SessionResult {
   if ((x = /^reviewed #(\d+) (approve|changes|reject)\b/.exec(r))) {
     return { kind: "reviewed", pr: Number(x[1]), verdict: x[2] as "approve" | "changes" | "reject" };
   }
+  if ((x = /^reviewed #(\d+)$/.exec(r))) return { kind: "reviewed", pr: Number(x[1]) };
   if ((x = /^blocked\b\s*(.*)$/.exec(r))) return { kind: "blocked", reason: x[1]! };
   return { kind: "none" };
 }
@@ -132,8 +134,8 @@ function classify(at: string, msg: string): LoopEvent {
   let m: RegExpExecArray | null;
   if ((m = /^#(\d+) → (\S+)$/.exec(msg))) return { at, kind: "label", pr: Number(m[1]), label: m[2]!, text: msg };
   if ((m = /^#(\d+) escalated: (.*)$/.exec(msg))) return { at, kind: "escalated", pr: Number(m[1]), text: m[2]! };
-  if ((m = /^#(\d+) flagged for \S+: (.*)$/.exec(msg))) return { at, kind: "flagged", pr: Number(m[1]), text: m[2]! };
-  if ((m = /^#(\d+): principal restarted/.exec(msg))) return { at, kind: "restart", pr: Number(m[1]), text: msg };
+  if ((m = /^#(\d+) flagged for (?:a human|\S+): (.*)$/.exec(msg))) return { at, kind: "flagged", pr: Number(m[1]), text: m[2]! };
+  if ((m = /^#(\d+): (?:the )?\S+ restarted the review cycle/.exec(msg))) return { at, kind: "restart", pr: Number(m[1]), text: msg };
   if ((m = /^adopting #(\d+)(?: \(([^)]+)\))?/.exec(msg))) {
     const e: LoopEvent = { at, kind: "adopted", pr: Number(m[1]), text: msg };
     if (m[2]) e.agent = m[2];
