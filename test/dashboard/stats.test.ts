@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Run, Session } from "../../src/dashboard/runs.js";
+import { parseLoopLog, type Run, type Session } from "../../src/dashboard/runs.js";
 import { agentToRole, outOfLanePrs, prOwners, roleStats } from "../../src/dashboard/stats.js";
 import type { PrStatus } from "../../src/status.js";
 import { baseDoc, cfg } from "../fixtures.js";
@@ -118,5 +118,24 @@ describe("roleStats", () => {
     const s = roleStats(c, RUNS, { since: "2026-11-27T00:00:00-08:00" });
     expect(s.get("backend")!.sessions).toBe(2);
     expect(s.get("backend")!.costByDay).toEqual({ "2026-11-28": 1.5 });
+  });
+});
+
+describe("an agent's health, read from the loop's own log lines", () => {
+  it("counts a flag as out of lane, and a peer review as neither a failure nor a verdict", () => {
+    const at = "2026-12-22T17:35:12.004Z [work backend]";
+    const { sessions, events } = parseLoopLog(
+      [
+        `${at} adopting #5 (backend-engineer)`,
+        `${at} → security (opus): Mode: peer-review 5`,
+        `${at} ← security exit=0 api-equiv=$0.81 RESULT: reviewed #5`,
+        `${at} #5 flagged for a human: the principal-engineer judged it outside the backend-engineer lane`,
+      ].join("\n"),
+    );
+    const stats = roleStats(c, [run("2026-12-22/093503-work-backend", "2026-12-22T17:35:12.004Z", sessions, events)]);
+    expect(stats.get("security")!.failed).toEqual([]);
+    expect(stats.get("security")!.results.reviewed).toBe(1);
+    expect(outOfLanePrs(stats.get("backend")!.prSignals)).toEqual([5]);
+    expect(stats.get("backend")!.prSignals.map((x) => x.kind)).toEqual(["flagged"]);
   });
 });
