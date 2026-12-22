@@ -77,11 +77,11 @@ ol.actions{list-style:none;margin:0;padding:0;display:grid;gap:.7rem}
 .running .next{font-size:.9rem}
 .run-now{padding:.75rem .95rem;background:var(--card);border:1px solid var(--rule);border-radius:8px;margin-bottom:.7rem}
 .run-now .what{margin:0 0 .35rem;font-size:.85rem;color:var(--muted)}
-.run-now .doing{margin:0;font-weight:600;display:flex;align-items:baseline;gap:.45rem}
+.run-now .doing{margin:0;font-weight:600}
 .run-now .doing a{text-decoration:none}
 .run-now .meta{margin:.15rem 0 0;font-size:.85rem;color:var(--muted)}
 .run-now .meta.late{color:var(--bad)}
-.pulse{width:.55rem;height:.55rem;border-radius:50%;background:var(--ok);flex:none;align-self:center;animation:pulse 1.6s ease-in-out infinite}
+.pulse{display:inline-block;margin-right:.45rem;vertical-align:.06em;width:.55rem;height:.55rem;border-radius:50%;background:var(--ok);animation:pulse 1.6s ease-in-out infinite}
 @keyframes pulse{50%{opacity:.3}}
 ol.so-far{list-style:none;margin:.55rem 0 0;padding:.45rem 0 0;border-top:1px solid var(--rule);font-size:.85rem;display:grid;gap:.15rem}
 ol.so-far li.bad{color:var(--bad)}
@@ -96,7 +96,7 @@ ul.projects{list-style:none;margin:0;padding:0;display:grid;gap:.7rem}
 .project{padding:.85rem 1.1rem;background:var(--card);border:1px solid var(--rule);border-radius:8px}
 .project h2{margin:0 0 .3rem;font-size:1.15rem;display:flex;align-items:baseline;gap:.5rem}
 .project h2 a{text-decoration:none}
-.project .doing{margin:.15rem 0;display:flex;align-items:baseline;gap:.45rem}
+.project .doing{margin:.15rem 0}
 .project p{margin:0}
 
 /* The team. */
