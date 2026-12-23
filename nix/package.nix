@@ -27,7 +27,7 @@ buildNpmPackage {
   };
   # Recompute with `nix shell nixpkgs#prefetch-npm-deps -c prefetch-npm-deps package-lock.json`
   # whenever package-lock.json changes.
-  npmDepsHash = "sha256-bL2Ig/RiG56LucW7bv4o/S9jWhMZUUqwx/vmQ8mwDpk=";
+  npmDepsHash = "sha256-2q7w/HH6OknIZC9coHYJWhwKrYvRfe9y9qXgilI1J0I=";
   # The native Claude Code binary must stay byte-for-byte as shipped.
   dontPatchELF = true;
   dontStrip = true;
