@@ -38,6 +38,7 @@ roles:
 gates:
   - name: team-rules
     paths: [".crew/**"]
+    note: This changes the agents' own rules. Say what they could do after it that they cannot do now.
 
 limits: {wipPerRole: 2, roundsPerCycle: 3, restartsPerCycle: 1, runTimeout: 60m}
 

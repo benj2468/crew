@@ -43,17 +43,21 @@ crew itself.
    separate areas with work waiting in each; then one author per area, rarely
    more than three. Runs take turns, so more authors do not mean more speed.
    Choose gates from what is costly to get wrong: auth, secrets, migrations,
-   billing, deployment, public formats, and `.crew/**` always.
+   billing, deployment, public formats, and `.crew/**` always. A gate that most
+   PRs would trip is too wide. A gate's `note:` tells the reviewer what to look
+   for there.
 4. **Write it.** Copy `<crew>/examples/starter/.crew` into the repo and adapt it:
    - `crew.yaml`: take `repos` from the git remote and `humans` from
      `gh api user --jq .login`. Until the App exists, use the name
-     `crew-<repo owner>`, which is what `crew app create` picks. Name
-     directories that exist in each lane. Leave `schedule:` commented out.
+     `crew-<repo owner>`. Name directories that exist in each lane. Keep the
+     starter's models and budgets unless you have a reason not to. Leave
+     `schedule:` commented out.
    - `roles/<role>.md`, one per author: the commands that build and test its
      code, the invariants to keep, the mistakes to avoid. Take them from the
      repo, and leave out what you cannot support. Delete the placeholder comment.
-   - `rules.md`, `author.md` and `roles/reviewer.md`: keep the protocol (modes,
-     markers, `RESULT:` lines) exactly, and add the repo's own review bar.
+   - `roles/reviewer.md`: add the repo's own review bar.
+   - `rules.md` and `author.md`: usually fine as they are. In all three, keep the
+     modes, markers and `RESULT:` lines exactly.
 5. **Check it** until it prints `ok:` with no warnings. Run `git add .crew`
    first, because only tracked files are matched:
 
@@ -63,14 +67,17 @@ crew itself.
 
 6. **Open a pull request** with only `.crew/` in it, from a new branch. Say who
    is on the team, what each owns, what is gated, and what you assumed.
-7. **Hand over.** Give the user the PR and this list, with their real names and
-   commands filled in. Offer to do each part you are able to:
-   - pick the Linux machine it will run on, and [install crew](#1-install-crew)
-     and run `claude login` and `gh auth login` there;
-   - [create and install the App](#2-create-the-github-app-the-agents-act-as),
-     which needs their browser. If its slug differs, update `crew.yaml`;
-   - [create the labels and log issues](#4-create-the-labels-and-log-issues);
-   - merge the PR and [protect the branch](#5-check-it-then-merge-it);
+7. **Hand over.** Give the user the PR and this list, in this order, with their
+   real names and commands filled in. Offer to do each part you are able to:
+   - pick the Linux machine it will run on, and there
+     [install crew](#1-install-crew) and run `claude login` and `gh auth login`;
+   - on that machine, [create and install the App](#2-create-the-github-app-the-agents-act-as),
+     which needs their browser. Whether it takes `--org` depends on the repo's
+     owner: `gh api users/<owner> --jq .type` says `Organization` or `User`. If
+     the App's slug is not the one in `crew.yaml`, update the PR;
+   - [create the labels and log issues](#4-create-the-labels-and-log-issues),
+     [run the checks](#5-check-it-then-merge-it), merge the PR and protect the
+     branch;
    - [run it once by hand](#6-run-it-once-by-hand), then
      [turn on the schedule](#7-put-it-on-a-schedule).
 
@@ -115,6 +122,9 @@ git clone https://github.com/benj2468/crew && cd crew
 npm ci && npm run build && npm link     # puts `crew` on PATH
 ```
 
+If `npm link` is refused for lack of permission, run
+`npm config set prefix ~/.local` first, and have `~/.local/bin` on your PATH.
+
 On NixOS, use the [module](#deploy-on-nixos) instead.
 
 ### 2. Create the GitHub App the agents act as
@@ -124,8 +134,11 @@ gh auth login                    # as yourself
 crew app create                  # for an organization's repo: --org <org>
 ```
 
-Open the page it serves on `localhost:3999`, confirm on GitHub, then install the
-App on your repo. The App is private, so whoever owns the repo must own the App.
+Run this on the machine crew will run on. Open the page it serves on
+`localhost:3999`, confirm on GitHub, then install the App on your repo. If the
+machine is remote, first run `ssh -N -L 3999:localhost:3999 <machine>` on your
+own computer. The App is private, so whoever owns the repo must own the App. It
+is named `crew-<org>`, or `crew-<your login>` without `--org`.
 Its key is saved in `~/.config/crew/apps/<slug>/` on this machine; keep it off
 others. The App cannot edit CI workflows or branch protection.
 
@@ -154,6 +167,9 @@ there.
 - **Gates** are paths that need a human's attention whoever wrote the change,
   such as auth, migrations or billing. crew labels an approved PR that touches
   one `crew::needs-human` and mentions the humans.
+- **`budgetUsd`** caps one session, at API prices. On a Claude subscription it is
+  an estimate, not a charge. One run can hold several sessions: the author's,
+  then each review and response.
 - **Start with one author.** Add a second when there is a clear second lane.
 - If builds need a shell such as a Nix devShell, set
   `env: {enter: "nix develop {worktree} --command"}`.
@@ -164,13 +180,17 @@ Every setting is documented in [`src/config.ts`](src/config.ts).
 
 Each role, the reviewer included, needs an open issue labelled `crew::log` and
 titled `Agent log: <the role's title>`. **crew starts no run while any role
-lacks one**, so do this before you merge a new role, too.
+lacks one**, so do this before you merge a new role, too. Run it from the
+branch that has `.crew/`, with `gh` logged in as one of the `humans`: crew
+ignores a log issue opened by anyone else but them or the App.
 
 ```bash
 .crew/setup.sh acme/myproject engineer=engineer reviewer=reviewer   # <role>=<title>
 ```
 
 ### 5. Check it, then merge it
+
+From that same branch, on the machine that has the App's key:
 
 ```bash
 crew check --root .         # the config is valid and its prompts exist
@@ -180,7 +200,8 @@ crew dry-run work engineer --root .
 
 Merge `.crew/` to your default branch; runs read it only from there. Protect
 that branch: require a pull request with a human's approval, and do not let the
-App bypass it.
+App bypass it. If you are the only maintainer, let yourself bypass it, because
+GitHub does not let you approve your own PRs.
 
 ### 6. Run it once by hand
 
@@ -238,7 +259,7 @@ journalctl --user -u crew -f
 | Give the team work | Open an issue. The starter prompts take issues opened by a login in `humans` or by the team, bugs first. |
 | Correct a PR | Comment on it. With `poke` scheduled, its author starts within minutes. |
 | Ask a role for its view | Comment with the first line `<!-- crew-review-request role=<role> -->`. |
-| Land a PR | Merge it once it is labelled `crew::approved`. |
+| Land a PR | Merge it once it is labelled `crew::approved`. If it is also labelled `crew::needs-human`, it touches a gate or left its author's lane: read the last comment first. |
 | Unblock `crew::needs-human` | Read the last comments, decide, then merge, or comment and remove the label. Removing it starts a new set of rounds. |
 | Take a PR out of the loop | Add `crew::needs-human`. |
 | Overrule a rejected PR | Reopen it. |

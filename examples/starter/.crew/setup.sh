@@ -6,8 +6,9 @@
 #   .crew/setup.sh <owner/repo> <role>=<title>...
 #   .crew/setup.sh acme/myproject engineer=engineer reviewer=reviewer
 #
-# Uses the names in crew.yaml's default `labels:`. Acts as your gh login, or as
-# the App with GH_TOKEN=$(crew app token --slug <app> --repo <owner/repo>).
+# Uses the names in crew.yaml's default `labels:`. Acts as your gh login, which
+# must be one of crew.yaml's `humans` (crew ignores log issues by anyone else),
+# or as the App with GH_TOKEN=$(crew app token --slug <app> --repo <owner/repo>).
 set -euo pipefail
 
 if [[ $# -lt 2 ]]; then
