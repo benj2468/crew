@@ -411,7 +411,9 @@ The user needs a `claude login`, and the App's key in
 `~/.config/crew/apps/<slug>/` if the config names one. The module turns on
 linger, which each session's memory cap needs, and nix-ld, which the Agent
 SDK's native Claude Code binary needs. Set `services.crew.claudeExecutable`
-to run another Claude Code build instead. `nix flake check` evaluates the
+to run another Claude Code build instead, and `services.crew.claudePlugins`
+to load Claude Code plugins, which are never read from the user's own
+configuration. `nix flake check` evaluates the
 module against a sample project.
 
 ### Moving a host from the timers module

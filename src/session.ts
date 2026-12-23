@@ -25,6 +25,8 @@ export interface SessionSpec {
   /** A settings file layered over the project's (wayfinder: its agents' deny list). */
   settingsPath?: string;
   policy: PolicyContext;
+  /** Claude Code plugin directories to load. Their MCP servers are not (`strictMcpConfig`). */
+  plugins?: string[];
   /**
    * The Claude Code executable. Default: the native binary the SDK ships for
    * this platform (dynamically linked, so on NixOS it needs nix-ld).
@@ -101,6 +103,7 @@ export async function runSession(spec: SessionSpec): Promise<SessionOutcome> {
         // The project's settings and CLAUDE.md, never the operator's user-level ones.
         settingSources: ["project"],
         ...(spec.settingsPath && { settings: spec.settingsPath }),
+        ...(spec.plugins && { plugins: spec.plugins.map((path) => ({ type: "local" as const, path })) }),
         strictMcpConfig: true,
         mcpServers: {},
         ...(spec.budgetUsd !== undefined && { maxBudgetUsd: spec.budgetUsd }),

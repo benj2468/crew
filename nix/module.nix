@@ -129,6 +129,18 @@ in
         (turned on here unless you set this).
       '';
     };
+    claudePlugins = mkOption {
+      type = types.listOf types.path;
+      default = [ ];
+      example = lib.literalExpression ''[ "''${inputs.claude-plugins-official}/plugins/pr-review-toolkit" ]'';
+      description = ''
+        Claude Code plugin directories every session loads. Sessions ignore the
+        user's own plugins, so a plugin is given here, pinned. Its hooks and
+        skills run in every session: read them first. A hook that rewrites a
+        command can carry it past `env.settings`' deny rules, which match the
+        command as rewritten.
+      '';
+    };
     pollSeconds = mkOption {
       type = types.nullOr types.ints.positive;
       default = null;
@@ -217,6 +229,9 @@ in
       ] ++ lib.concatMap (p: p.path) (lib.attrValues cfg.projects);
       environment = lib.optionalAttrs (cfg.claudeExecutable != null) {
         CREW_CLAUDE_PATH = toString cfg.claudeExecutable;
+      }
+      // lib.optionalAttrs (cfg.claudePlugins != [ ]) {
+        CREW_CLAUDE_PLUGINS = lib.concatMapStringsSep ":" (p: "${p}") cfg.claudePlugins;
       };
       serviceConfig = {
         ExecStart = "${lib.getExe cfg.package} service --config ${serviceFile}";

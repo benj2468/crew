@@ -66,6 +66,7 @@
             enable = true;
             user = "alice";
             fetchMinutes = 2;
+            claudePlugins = [ "${./src}" "${./test}" ];
             projects.demo = {
               repo = "alice/demo";
               stateDir = "~/.local/state/demo-agents";
@@ -118,6 +119,8 @@
             assert expect "only this user" svc.unitConfig.ConditionUser "alice";
             assert expect "restarts on failure" svc.serviceConfig.Restart "on-failure";
             assert expect "runs' extra PATH" (builtins.elem pkgs.cargo svc.path) true;
+            assert expect "sessions' plugins" svc.environment.CREW_CLAUDE_PLUGINS "${./src}:${./test}";
+            assert expect "no plugins unless asked" (withDash.config.systemd.user.services.crew.environment ? CREW_CLAUDE_PLUGINS) false;
             assert expect "no timers" (lib.filter (lib.hasPrefix "crew") (lib.attrNames sys.config.systemd.user.timers)) [ ];
             assert expect "linger" sys.config.users.users.alice.linger true;
             assert expect "nix-ld for the SDK's binary" sys.config.programs.nix-ld.enable true;

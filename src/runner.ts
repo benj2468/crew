@@ -240,6 +240,7 @@ export class Run implements LoopPorts {
       },
       ...(this.#settingsPath && { settingsPath: this.#settingsPath }),
       ...(process.env.CREW_CLAUDE_PATH && { executable: process.env.CREW_CLAUDE_PATH }),
+      ...(process.env.CREW_CLAUDE_PLUGINS && { plugins: process.env.CREW_CLAUDE_PLUGINS.split(":") }),
       policy: {
         config,
         role,
