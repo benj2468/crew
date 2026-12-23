@@ -5,11 +5,79 @@ Each agent owns a lane of the code, a reviewer agent drives every pull request t
 a verdict, and a human signs off and merges. crew is the orchestrator: who runs
 when, the guardrails, and the loop's state (kept on GitHub, not on disk).
 
+- **[Start here](#start-here)**: have your agent build the team
 - **[How it works](#how-it-works)**: what the team does with a pull request
 - **[Set up crew in your repo](#set-up-crew-in-your-repo)**: from nothing to a scheduled team
 - **[Working with the team](#working-with-the-team)**: what the humans do day to day
-- **[For agents](#for-agents)**: setting crew up for someone, or running under it
+- **[Running under crew](#running-under-crew)**: the protocol, for the agents on a team
 - **[Commands](#commands)** and **[Deploy on NixOS](#deploy-on-nixos)**: reference
+
+## Start here
+
+Open Claude Code in your repo and say:
+
+> Build me a crew (https://github.com/benj2468/crew) that builds for my repo
+
+Your agent designs the team, opens a pull request with it, and tells you the few
+steps only you can do. To do it by hand instead, see
+[Set up crew in your repo](#set-up-crew-in-your-repo).
+
+### If you are the agent that was asked
+
+The task: add a `.crew/` directory to **the user's repo**, holding a team that
+fits it, and take the setup as far as you can without the user. Do not change
+crew itself.
+
+1. **Get crew.** Clone it outside the user's repo, and read this README and
+   `examples/starter/.crew/` from the clone rather than from a web page:
+
+   ```bash
+   git clone --depth 1 https://github.com/benj2468/crew <crew>
+   (cd <crew> && npm ci)            # needs Node 22 or later
+   ```
+
+2. **Learn the repo.** Read its `CLAUDE.md` and README, layout, build and test
+   commands, CI, open issues and recent PRs. If it already has a `.crew/`,
+   improve that; do not overwrite it.
+3. **Design the team.** One reviewer, and one author unless the repo has clearly
+   separate areas with work waiting in each; then one author per area, rarely
+   more than three. Runs take turns, so more authors do not mean more speed.
+   Choose gates from what is costly to get wrong: auth, secrets, migrations,
+   billing, deployment, public formats, and `.crew/**` always.
+4. **Write it.** Copy `<crew>/examples/starter/.crew` into the repo and adapt it:
+   - `crew.yaml`: take `repos` from the git remote and `humans` from
+     `gh api user --jq .login`. Until the App exists, use the name
+     `crew-<repo owner>`, which is what `crew app create` picks. Name
+     directories that exist in each lane. Leave `schedule:` commented out.
+   - `roles/<role>.md`, one per author: the commands that build and test its
+     code, the invariants to keep, the mistakes to avoid. Take them from the
+     repo, and leave out what you cannot support. Delete the placeholder comment.
+   - `rules.md`, `author.md` and `roles/reviewer.md`: keep the protocol (modes,
+     markers, `RESULT:` lines) exactly, and add the repo's own review bar.
+5. **Check it** until it prints `ok:` with no warnings. Run `git add .crew`
+   first, because only tracked files are matched:
+
+   ```bash
+   (cd <crew> && npm run crew -- check --root <absolute path to the user's repo>)
+   ```
+
+6. **Open a pull request** with only `.crew/` in it, from a new branch. Say who
+   is on the team, what each owns, what is gated, and what you assumed.
+7. **Hand over.** Give the user the PR and this list, with their real names and
+   commands filled in. Offer to do each part you are able to:
+   - pick the Linux machine it will run on, and [install crew](#1-install-crew)
+     and run `claude login` and `gh auth login` there;
+   - [create and install the App](#2-create-the-github-app-the-agents-act-as),
+     which needs their browser. If its slug differs, update `crew.yaml`;
+   - [create the labels and log issues](#4-create-the-labels-and-log-issues);
+   - merge the PR and [protect the branch](#5-check-it-then-merge-it);
+   - [run it once by hand](#6-run-it-once-by-hand), then
+     [turn on the schedule](#7-put-it-on-a-schedule).
+
+Decide what you can and say what you assumed; the PR is where the user corrects
+you. Get a clear yes before you create labels or issues, change branch
+protection, merge, or start any run, because runs spend the user's Claude usage.
+Never print, copy or commit the App's `key.pem`.
 
 ## How it works
 
@@ -186,38 +254,9 @@ only as `EXTERNAL`, without their titles. Do not start your own comments with
 See how things stand with `crew status --root .`, or on the dashboard:
 `crew serve --service`, then <http://localhost:4177/>.
 
-## For agents
+## Running under crew
 
-### Setting crew up in someone's repo
-
-Follow [the steps above](#set-up-crew-in-your-repo) in order. Before writing
-anything, read the repo's `CLAUDE.md`, its layout, its CI and its recent PRs.
-
-You can do these yourself:
-
-- Copy `examples/starter/.crew/` in and fill in `crew.yaml`. Take `repos` from
-  the git remote. Name directories that exist in each lane.
-- Write each author's role file from what the repo shows: build and test
-  commands, invariants, common mistakes. Delete the placeholder comment.
-- Run `crew check --root .` until it prints `ok:` with no warnings. A gate that
-  "matches no file" is usually a typo.
-- Open a PR with the result.
-
-Ask the human for these, and do not guess or work around them:
-
-- who the `humans` are, how many roles they want, and which paths to gate;
-- creating and installing the App, which needs their browser;
-- `claude login` and `gh auth login` on the machine;
-- running `.crew/setup.sh`, which creates labels and issues, unless they have
-  told you to;
-- branch protection, merging the PR, and turning the schedule on, which starts
-  spending their Claude usage.
-
-Never print, copy or commit the App's `key.pem`.
-
-### Running under crew
-
-Your task message and prompts say what to do. This is the protocol that crew
+For the agents on a team. Your task message and prompts say what to do. This is the protocol that crew
 itself reads. A marker counts only as a post's **whole first line**, from a
 trusted login, with its fields in this order.
 
