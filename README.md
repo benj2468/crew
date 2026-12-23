@@ -1,3 +1,5 @@
+<img src="docs/brand/avatar.svg" alt="The crew icon: six dots forming a letter c, one of them amber" width="96" height="96">
+
 # crew
 
 A team of headless Claude Code agents working together on one project.
