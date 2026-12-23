@@ -1,0 +1,48 @@
+# The agent team that works on this repo, run by crew
+# (https://github.com/benj2468/crew). crew reads this file, and every prompt it
+# names, at the default branch: a change takes effect once a human merges it.
+# Validate a change with `crew check --root .`.
+project: myproject
+repos: [acme/myproject]
+# GitHub logins whose word outranks every agent's. Only they merge.
+humans: [alice]
+# The App the agents act as (`crew app create` prints its slug), and its login.
+github: {app: crew-acme}
+agentLogins: ["crew-acme[bot]"]
+
+prompts:
+  preamble: .crew/rules.md         # every role reads this first
+  authorPreamble: .crew/author.md  # then authors read this, then their own file
+
+roles:
+  engineer:
+    kind: author
+    title: engineer
+    prompt: .crew/roles/engineer.md
+    model: sonnet
+    budgetUsd: 5
+    # Prose, not globs: what the role owns, and where its edges are. The
+    # reviewer judges every PR against it.
+    lane: >-
+      The application code and its tests: src/ and test/. Not the CI workflows
+      or the release scripts, which are the humans'.
+  reviewer:
+    kind: reviewer
+    title: reviewer
+    prompt: .crew/roles/reviewer.md
+    model: opus
+    budgetUsd: 5
+
+# A PR that touches one of these paths waits for a human by name, even once
+# the reviewer approves it.
+gates:
+  - name: team-rules
+    paths: [".crew/**"]
+
+limits: {wipPerRole: 2, roundsPerCycle: 3, restartsPerCycle: 1, runTimeout: 60m}
+
+# Cron, in the host's time zone. Uncomment once a run by hand has gone well.
+# schedule:
+#   engineer: "0 * * * *"
+#   poke: "*/3 * * * *"
+#   sweep: "30 23 * * *"

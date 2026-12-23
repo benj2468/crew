@@ -1,6 +1,6 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { stringify } from "yaml";
+import { parse as parseYaml, stringify } from "yaml";
 import { authors, branchPrefixFor, parseConfig, parsePathspec, promptFiles, roleLabelFor } from "../src/config.js";
 import { baseDoc, cfg } from "./fixtures.js";
 
@@ -176,5 +176,22 @@ describe("examples/wayfinder/crew.yaml", () => {
     const firmware = c!.roles.firmware!.kind === "author" ? c!.roles.firmware!.lane : "";
     expect(firmware).toMatch(/Not the HIL rig, which is the hil-engineer's/);
     expect(c!.schedule.hil).toBe("30 * * * *");
+  });
+});
+
+describe("examples/starter", () => {
+  const root = new URL("../examples/starter/", import.meta.url);
+  const text = readFileSync(new URL(".crew/crew.yaml", root), "utf8");
+
+  it("parses, and every prompt it names is there to copy", () => {
+    const c = cfg(parseYaml(text));
+    const files = Object.keys(c.roles).flatMap((r) => promptFiles(c, r).map((f) => f.path));
+    expect(files.filter((f) => !existsSync(new URL(f, root)))).toEqual([]);
+  });
+
+  it("still parses with its schedule uncommented", () => {
+    const schedule = text.slice(text.indexOf("# schedule:")).replace(/^# /gm, "");
+    const c = cfg({ ...parseYaml(text), ...parseYaml(schedule) });
+    expect(Object.keys(c.schedule)).toEqual(["engineer", "poke", "sweep"]);
   });
 });

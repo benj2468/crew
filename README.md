@@ -5,7 +5,243 @@ Each agent owns a lane of the code, a reviewer agent drives every pull request t
 a verdict, and a human signs off and merges. crew is the orchestrator: who runs
 when, the guardrails, and the loop's state (kept on GitHub, not on disk).
 
-## Use
+- **[How it works](#how-it-works)**: what the team does with a pull request
+- **[Set up crew in your repo](#set-up-crew-in-your-repo)**: from nothing to a scheduled team
+- **[Working with the team](#working-with-the-team)**: what the humans do day to day
+- **[For agents](#for-agents)**: setting crew up for someone, or running under it
+- **[Commands](#commands)** and **[Deploy on NixOS](#deploy-on-nixos)**: reference
+
+## How it works
+
+1. On its schedule, an **author** role starts a session in its own worktree,
+   picks one task in its lane, and opens a pull request.
+2. The **reviewer** reads the PR, runs its checks and posts a verdict: approve,
+   request changes, or reject. It can ask other authors for a peer review.
+3. The author answers the review, and the two go back and forth. After a set
+   number of rounds the PR goes to a human.
+4. A **human** merges. Agents cannot merge, close PRs or change labels.
+
+The team's config and prompts live in your repo, usually under `.crew/`. crew
+reads them **at the default branch**, never from a working tree, so an agent
+cannot change its own rules until a human merges the change.
+
+## Set up crew in your repo
+
+You need:
+
+- a Linux machine that stays on, with Node 22 or later, `git`, `gh` and `flock`
+  (util-linux). A systemd user session is recommended: memory caps need it, and
+  without it runs end when the service does;
+- a Claude account, logged in on that machine with `claude login`;
+- admin access to the GitHub repo.
+
+Sessions run your project's code as the user who starts crew, with no sandbox.
+Use a dedicated user or machine that holds nothing you would mind losing.
+
+### 1. Install crew
+
+With Nix: `nix profile install github:benj2468/crew`. Without:
+
+```bash
+git clone https://github.com/benj2468/crew && cd crew
+npm ci && npm run build && npm link     # puts `crew` on PATH
+```
+
+On NixOS, use the [module](#deploy-on-nixos) instead.
+
+### 2. Create the GitHub App the agents act as
+
+```bash
+gh auth login                    # as yourself
+crew app create                  # for an organization's repo: --org <org>
+```
+
+Open the page it serves on `localhost:3999`, confirm on GitHub, then install the
+App on your repo. The App is private, so whoever owns the repo must own the App.
+Its key is saved in `~/.config/crew/apps/<slug>/` on this machine; keep it off
+others. The App cannot edit CI workflows or branch protection.
+
+You can leave the App out, and the agents then act as your own `gh` login. That
+is fine for a trial, but GitHub will not let you approve PRs opened as you.
+
+### 3. Describe the team
+
+Copy the starter team, one author and one reviewer, into your repo:
+
+```bash
+cp -r <crew checkout>/examples/starter/.crew <your repo>/
+```
+
+| File | What to change |
+|---|---|
+| [`crew.yaml`](examples/starter/.crew/crew.yaml) | `project`, `repos`, `humans`, the App's slug (in `github` and `agentLogins`), and the roles and gates |
+| [`roles/engineer.md`](examples/starter/.crew/roles/engineer.md) | what someone new to this code must know; one such file per author role |
+| [`rules.md`](examples/starter/.crew/rules.md), [`author.md`](examples/starter/.crew/author.md), [`roles/reviewer.md`](examples/starter/.crew/roles/reviewer.md) | usable as they are; add your project's own rules and review bar |
+
+Sessions also read your repo's `CLAUDE.md`, so keep build and test commands
+there.
+
+- **Lanes** are prose: what the role owns, and what it does not. Name the
+  directories, and say whose the neighbouring code is.
+- **Gates** are paths that need a human's attention whoever wrote the change,
+  such as auth, migrations or billing. crew labels an approved PR that touches
+  one `crew::needs-human` and mentions the humans.
+- **Start with one author.** Add a second when there is a clear second lane.
+- If builds need a shell such as a Nix devShell, set
+  `env: {enter: "nix develop {worktree} --command"}`.
+
+Every setting is documented in [`src/config.ts`](src/config.ts).
+
+### 4. Create the labels and log issues
+
+Each role, the reviewer included, needs an open issue labelled `crew::log` and
+titled `Agent log: <the role's title>`. **crew starts no run while any role
+lacks one**, so do this before you merge a new role, too.
+
+```bash
+.crew/setup.sh acme/myproject engineer=engineer reviewer=reviewer   # <role>=<title>
+```
+
+### 5. Check it, then merge it
+
+```bash
+crew check --root .         # the config is valid and its prompts exist
+crew app check --root .     # the App is installed, with the right permissions
+crew dry-run work engineer --root .
+```
+
+Merge `.crew/` to your default branch; runs read it only from there. Protect
+that branch: require a pull request with a human's approval, and do not let the
+App bypass it.
+
+### 6. Run it once by hand
+
+Open an issue for something small in the author's lane, then run one turn from a
+throwaway clone. crew adds worktrees to the clone it runs from, so do not use
+your own, and give the trial its own `--state` so the service starts clean later.
+
+```bash
+git clone https://github.com/acme/myproject ~/crew-trial
+crew work engineer --root ~/crew-trial --state ~/crew-trial-state
+```
+
+This runs the author, then the reviewer if a PR is waiting. Logs and transcripts
+are in `~/crew-trial-state/runs/`. Delete both directories when you are done.
+
+### 7. Put it on a schedule
+
+Uncomment `schedule:` in `crew.yaml` and merge that. Then list the repo in
+`~/.config/crew/service.yaml` on the machine:
+
+```yaml
+projects:
+  - repo: acme/myproject
+```
+
+`crew service` runs every listed team, from clones of its own.
+`crew service --plan` shows the next runs once it has cloned the repo. To keep
+it running, use the [NixOS module](#deploy-on-nixos), or a user unit in
+`~/.config/systemd/user/crew.service`:
+
+```ini
+[Unit]
+Description=crew
+
+[Service]
+# As `command -v crew` and `echo $PATH` print them: units do not get your shell's PATH.
+ExecStart=/path/to/crew service
+Environment=PATH=/path/to/node/bin:/usr/local/bin:/usr/bin:/bin
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+```
+
+```bash
+systemctl --user enable --now crew
+sudo loginctl enable-linger "$USER"     # keep running after you log out
+journalctl --user -u crew -f
+```
+
+## Working with the team
+
+| To | Do this |
+|---|---|
+| Give the team work | Open an issue. The starter prompts take issues opened by a login in `humans` or by the team, bugs first. |
+| Correct a PR | Comment on it. With `poke` scheduled, its author starts within minutes. |
+| Ask a role for its view | Comment with the first line `<!-- crew-review-request role=<role> -->`. |
+| Land a PR | Merge it once it is labelled `crew::approved`. |
+| Unblock `crew::needs-human` | Read the last comments, decide, then merge, or comment and remove the label. Removing it starts a new set of rounds. |
+| Take a PR out of the loop | Add `crew::needs-human`. |
+| Overrule a rejected PR | Reopen it. |
+| Change a prompt, lane or schedule | Merge a PR to `.crew/`. The service picks it up within minutes. |
+| Pause a role | Remove its line from `schedule:`. |
+| Stop everything | `systemctl --user stop crew`, then `systemctl --user stop 'crew-<project>-*'` for runs already going. |
+
+Only the logins in `humans` and the App are heard. On a public repo, anyone
+else's comments and issues are untrusted: they start no run, and agents see them
+only as `EXTERNAL`, without their titles. Do not start your own comments with
+🤖, which marks a post as an agent's.
+
+See how things stand with `crew status --root .`, or on the dashboard:
+`crew serve --service`, then <http://localhost:4177/>.
+
+## For agents
+
+### Setting crew up in someone's repo
+
+Follow [the steps above](#set-up-crew-in-your-repo) in order. Before writing
+anything, read the repo's `CLAUDE.md`, its layout, its CI and its recent PRs.
+
+You can do these yourself:
+
+- Copy `examples/starter/.crew/` in and fill in `crew.yaml`. Take `repos` from
+  the git remote. Name directories that exist in each lane.
+- Write each author's role file from what the repo shows: build and test
+  commands, invariants, common mistakes. Delete the placeholder comment.
+- Run `crew check --root .` until it prints `ok:` with no warnings. A gate that
+  "matches no file" is usually a typo.
+- Open a PR with the result.
+
+Ask the human for these, and do not guess or work around them:
+
+- who the `humans` are, how many roles they want, and which paths to gate;
+- creating and installing the App, which needs their browser;
+- `claude login` and `gh auth login` on the machine;
+- running `.crew/setup.sh`, which creates labels and issues, unless they have
+  told you to;
+- branch protection, merging the PR, and turning the schedule on, which starts
+  spending their Claude usage.
+
+Never print, copy or commit the App's `key.pem`.
+
+### Running under crew
+
+Your task message and prompts say what to do. This is the protocol that crew
+itself reads. A marker counts only as a post's **whole first line**, from a
+trusted login, with its fields in this order.
+
+| Who | Posts |
+|---|---|
+| Reviewer, one per review | `<!-- crew-review verdict=approve\|changes\|reject sha=<head> notes=<N> peers=<role>,<role> lane=in\|out next=restart\|human -->` (all after `sha` optional) |
+| Author or human, asking for a peer review | `<!-- crew-review-request role=<role>,<role> -->` |
+| Peer, answering | `<!-- crew-peer-review role=<role> sha=<head> verdict=approve\|concerns\|none -->` |
+
+End your final message with one line: `RESULT: noop`, `RESULT: opened #<n>`,
+`RESULT: updated #<n>`, `RESULT: reviewed #<n> <approve|changes|reject>` or
+`RESULT: blocked <reason>`.
+
+- crew believes GitHub, not your summary. Work that is not pushed or posted did
+  not happen, and a review without its marker stops the PR for a human.
+- Push only to `crew/<your role>/…` (or the project's `branchPrefix`), and never
+  by force. The branch name is how crew knows a PR is yours.
+- Do not merge, close or label anything, or run tools in the background. Those
+  calls are refused.
+- Nobody answers questions during a run. If you cannot go on, end with
+  `RESULT: blocked` and the reason.
+- To change these rules, ask a human in your log issue.
+
+## Commands
 
 ```bash
 npm install
@@ -158,5 +394,6 @@ old worktrees off your checkout.
 ## Background
 
 Extracted from the agent team that runs on
-[wayfinder](https://github.com/benj2468/wayfinder). Status: design. Start with
+[wayfinder](https://github.com/benj2468/wayfinder), which crew now
+runs. The reasoning behind it is in
 [`docs/design/01-architecture.md`](docs/design/01-architecture.md).
