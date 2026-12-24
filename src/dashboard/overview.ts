@@ -501,6 +501,7 @@ export function agentCards(input: OverviewInput): AgentCard[] {
     else if ((p = pick("needs-human", "approved"))) set(`Waiting for you on #${p.number}`, "attention", p.number);
     else if ((p = pick("changes"))) set(`Revising #${p.number} after review`, "ok", p.number);
     else if ((p = pick("needs-review", "untracked"))) set(`Waiting for review on #${p.number}`, "ok", p.number);
+    else if ((p = pick("draft"))) set(`Has a draft open, #${p.number}`, "ok", p.number);
     else set("Idle, nothing open", "ok");
     if (card.health === "ok" && lastEnded && failed(lastEnded.session)) card.health = "attention";
     return card;

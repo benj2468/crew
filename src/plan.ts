@@ -91,7 +91,9 @@ export function lastMarker(config: Config, snap: PrSnapshot) {
 }
 
 /**
- * One review pass over every agent PR:
+ * One review pass over every agent PR that is not a draft. A draft is still
+ * being written: it is not adopted, reviewed or handed back until it is marked
+ * ready, and then it goes on from whatever state its labels say.
  *
  * 1. **Adopt** agent PRs without their role label (→ needs-review).
  * 2. **Reconcile**: a PR with no state → needs-review; an approved or
@@ -102,7 +104,7 @@ export function lastMarker(config: Config, snap: PrSnapshot) {
  *    by a peer review for each role the PR is owed one by (see `peers.ts`).
  */
 export function planReview(config: Config, snaps: readonly PrSnapshot[]): PlanStep[] {
-  const prs = trackedPrs(config, snaps);
+  const prs = trackedPrs(config, snaps).filter((p) => !p.snap.draft);
   const steps: PlanStep[] = [];
 
   for (const p of prs) {

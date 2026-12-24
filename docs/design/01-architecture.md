@@ -118,6 +118,12 @@ PR states: `crew::needs-review → crew::changes → crew::approved`, plus
 and starts a new cycle. The orchestrator owns every label; agents own only
 content.
 
+A draft PR is outside the loop: it is not labelled, reviewed or answered until
+it is marked ready for review, so work can be in the open from its first
+commit. It still counts toward its role's open-PR limit, and a human's comment
+on it still starts the role's run. A PR turned back into a draft pauses where
+it is and carries on when it is ready again.
+
 `verdict=reject` is the reviewer's "this should not exist": not a bug in the
 code but a PR that is unnecessary, or not worth what it costs to keep. The
 orchestrator closes an agent's PR on it at once, on any round, rather than

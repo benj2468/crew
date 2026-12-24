@@ -32,6 +32,7 @@ describe("toSnapshot", () => {
       headRefName: "crew/security/nonce",
       author: "crew-bot[bot]",
       fromFork: false,
+      draft: false,
       labels: ["crew::changes"],
       reviews: [],
       handbackAt: null,
@@ -39,6 +40,10 @@ describe("toSnapshot", () => {
       files: [],
       lastWord: null,
     });
+  });
+
+  it("knows a draft", () => {
+    expect(toSnapshot(c, "acme/app", { ...pull, draft: true }, [], [], []).draft).toBe(true);
   });
 
   it("marks a PR whose head lives in another repo as a fork", () => {

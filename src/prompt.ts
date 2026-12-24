@@ -27,6 +27,8 @@ export interface BoardPr {
   author: string | null;
   /** Whether the head branch lives in another repository. */
   fromFork: boolean;
+  /** Whether it is a draft, which no review waits on. */
+  draft: boolean;
 }
 
 /** One open issue as the context block sees it. */
@@ -123,7 +125,7 @@ export function contextBlock(
     ].join("\n"),
     section(
       "Agent PRs (the only PRs any agent may check out, build or push to):",
-      agentPrs.map((p) => `  ${ref(config, p)} ${title(config, agentRoleOf(config, p)!)}`),
+      agentPrs.map((p) => `  ${ref(config, p)} ${title(config, agentRoleOf(config, p)!)}${p.draft ? " (draft)" : ""}`),
     ),
     section(
       `Open PRs by ${config.humans.join(", ")} or the team:`,

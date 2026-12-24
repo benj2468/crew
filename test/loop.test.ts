@@ -34,6 +34,7 @@ class FakeGitHub implements LoopPorts {
       headRefName: "crew/backend/thing",
       author: "crew-bot[bot]",
       fromFork: false,
+      draft: false,
       labels: ["crew::backend", L.needsReview],
       reviews: [],
       handbackAt: null,
@@ -472,6 +473,30 @@ describe("runWork", () => {
     ]).script(noop);
     await runWork(c, gh, "backend");
     expect(gh.tasks).toEqual([{ mode: "work", role: "backend", open: 2 }]);
+  });
+});
+
+describe("drafts", () => {
+  it("are not labelled, reviewed or answered", async () => {
+    const gh = new FakeGitHub([
+      { number: 1, draft: true, labels: [] },
+      { number: 2, draft: true, labels: ["crew::backend", L.changes] },
+    ]);
+    await runReview(c, gh);
+    expect(gh.tasks).toEqual([]);
+    expect(gh.labelsOf(1)).toEqual([]);
+    expect(gh.labelsOf(2)).toEqual(["crew::backend", L.changes].sort());
+  });
+
+  it("pause a PR turned back into one while the pass runs", async () => {
+    const gh = new FakeGitHub([{ number: 1 }, { number: 2 }, { number: 3, labels: ["crew::backend", L.changes] }]).script((t, g) => {
+      g.prs.get(2)!.draft = true;
+      g.prs.get(3)!.draft = true;
+      return approve(1)(t, g);
+    });
+    await runReview(c, gh);
+    expect(gh.tasks.map((t) => "pr" in t && t.pr.number)).toEqual([1]);
+    expect(gh.labelsOf(2)).toContain(L.needsReview);
   });
 });
 

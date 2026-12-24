@@ -18,6 +18,8 @@ export interface PrSnapshot {
   author: string | null;
   /** Whether the head branch lives in another repository (a fork). */
   fromFork: boolean;
+  /** Whether GitHub has it as a draft: still being written, so the loop leaves it alone. */
+  draft: boolean;
   labels: readonly string[];
   /** Posts that may carry a review marker, oldest first. */
   reviews: readonly ReviewPost[];
@@ -35,8 +37,12 @@ export interface PrSnapshot {
   lastWord: { at: string; trust: "human" | "team" } | null;
 }
 
-/** A PR's position in the review loop. `untracked` means no state label yet. */
-export type LoopState = "needs-human" | "approved" | "changes" | "needs-review" | "untracked";
+/**
+ * A PR's position in the review loop. `untracked` means no state label yet;
+ * `draft` that it is outside the loop, whatever its labels, until it is marked
+ * ready for review.
+ */
+export type LoopState = "draft" | "needs-human" | "approved" | "changes" | "needs-review" | "untracked";
 
 /** One row of `crew status`. */
 export interface PrStatus {
@@ -99,7 +105,7 @@ export function computeStatus(config: Config, prs: readonly PrSnapshot[]): PrSta
       number: pr.number,
       title: pr.title,
       role,
-      state: loopState(config, pr.labels),
+      state: pr.draft ? "draft" : loopState(config, pr.labels),
       ...cycleCounts(pr.reviews, pr.handbackAt, config.markerTags),
       lastMarker: markers.at(-1) ?? null,
     });

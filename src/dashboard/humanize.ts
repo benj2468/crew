@@ -78,6 +78,8 @@ export function stateWords(state: LoopState): string {
       return "Changes requested";
     case "needs-review":
       return "Waiting for review";
+    case "draft":
+      return "Draft, still being written";
     case "untracked":
       return "Not in the review loop yet";
   }

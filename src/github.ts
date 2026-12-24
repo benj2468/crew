@@ -30,6 +30,7 @@ export interface SnapshotExtras {
 export interface RawPull {
   number: number;
   title: string;
+  draft?: boolean;
   /** Who opened it; null for a deleted account. */
   user: { login: string } | null;
   /** `repo` is null when the head repository (a fork) has been deleted. */
@@ -125,6 +126,7 @@ export function toSnapshot(
     author: pull.user?.login ?? null,
     // A deleted head repo can only have been a fork: the project's own repo exists.
     fromFork: pull.head.repo?.full_name !== repo,
+    draft: pull.draft === true,
     labels: pull.labels.flatMap((l) => (l.name ? [l.name] : [])),
     reviews: posts,
     handbackAt,
@@ -300,6 +302,7 @@ export async function fetchBoard(access: GitHubAccess, config: Config): Promise<
         labels: p.labels.flatMap((l) => (l.name ? [l.name] : [])),
         author: p.user?.login ?? null,
         fromFork: p.head.repo?.full_name !== repo,
+        draft: p.draft === true,
       });
     }
     for (const i of issues) {

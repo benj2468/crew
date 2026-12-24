@@ -16,6 +16,7 @@ function pr(over: Partial<PrSnapshot>): PrSnapshot {
     headRefName: "crew/backend/thing",
     author: "crew-bot[bot]",
     fromFork: false,
+    draft: false,
     labels: ["crew::backend", L.needsReview],
     reviews: [],
     handbackAt: null,
@@ -44,6 +45,16 @@ describe("planReview", () => {
       pr({ number: 3, headRefName: "feature/x" }),
     ]);
     expect(steps).toEqual([]);
+  });
+
+  it("leaves drafts alone in every state, until they are ready", () => {
+    const reviews = [marker("2026-11-01T00:00:00Z", "verdict=changes sha=cafe00")];
+    const labels = [[], ["crew::backend"], ["crew::backend", L.needsReview], ["crew::backend", L.changes], ["crew::backend", L.approved]];
+    for (const l of labels) {
+      expect(planReview(c, [pr({ draft: true, labels: l, reviews })]), l.join()).toEqual([]);
+      expect(planReview(c, [pr({ labels: l, reviews })]), l.join()).not.toEqual([]);
+    }
+    expect(reviewDue(c, [pr({ draft: true })], {}, new Date("2026-12-22T10:00:00Z")).due).toBe(false);
   });
 
   it("counts rounds in the current cycle", () => {
