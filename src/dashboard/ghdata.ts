@@ -11,6 +11,7 @@ import type { Config } from "../config.js";
 import { toSnapshot, type GitHubAccess, type RawEvent } from "../github.js";
 import { agentRoleOf, computeStatus, type PrSnapshot, type PrStatus } from "../status.js";
 import { classifyPost } from "../trust.js";
+import { beanWork, type BeanWork } from "./beanwork.js";
 
 /** Who wrote a post, as far as the dashboard trusts it. */
 export type PostAuthor = { kind: "agent"; agent?: string } | { kind: "human" };
@@ -75,6 +76,8 @@ export interface GhData {
   logs: Record<string, LogRecord>;
   /** Agent PRs closed in the last week, newest first. */
   closed: ClosedPr[];
+  /** The open PRs, agents' or not, that say which beans they work on. */
+  work: BeanWork[];
   /** ISO-8601. */
   fetchedAt: string;
 }
@@ -173,6 +176,7 @@ export async function fetchGhData(access: GitHubAccess, config: Config, now: Dat
   const snaps: PrSnapshot[] = [];
   const posts: TeamPost[] = [];
   const closed: ClosedPr[] = [];
+  const work: BeanWork[] = [];
 
   for (const repo of config.repos) {
     const octokit = access.forRepo(repo);
@@ -180,7 +184,9 @@ export async function fetchGhData(access: GitHubAccess, config: Config, now: Dat
     const q = { owner, repo: name, per_page: 100 };
     // Agent PRs by crew's rule (own repo, role branch, trusted opener), never by branch name alone.
     const isAgentPr = (p: Parameters<typeof toSnapshot>[2]) => agentRoleOf(config, toSnapshot(config, repo, p, [], [], []));
-    const open = (await octokit.paginate(octokit.rest.pulls.list, { ...q, state: "open" })).filter((p) => isAgentPr(p) !== null);
+    const pulls = await octokit.paginate(octokit.rest.pulls.list, { ...q, state: "open" });
+    work.push(...beanWork(config, repo, pulls));
+    const open = pulls.filter((p) => isAgentPr(p) !== null);
     await Promise.all(
       open.map(async (p) => {
         const [reviews, comments, events] = await Promise.all([
@@ -241,5 +247,5 @@ export async function fetchGhData(access: GitHubAccess, config: Config, now: Dat
 
   posts.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   closed.sort((a, b) => Date.parse(b.closedAt) - Date.parse(a.closedAt));
-  return { statuses: computeStatus(config, snaps), posts, logs, closed, fetchedAt: now.toISOString() };
+  return { statuses: computeStatus(config, snaps), posts, logs, closed, work, fetchedAt: now.toISOString() };
 }

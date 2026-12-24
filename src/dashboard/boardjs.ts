@@ -114,6 +114,15 @@ export const BOARD_JS = String.raw`
   function eff(key) {
     return Object.assign(committed(key), S.staged.get(key) || {}, { key: key });
   }
+  /**
+   * The column a bean is in. "In progress" comes from open pull requests, not
+   * the bean's file, unless a change to its status is staged or proposed.
+   */
+  function shown(key) {
+    var b = eff(key), was = S.base.get(key);
+    return was && b.status === was.status ? was.shownStatus : b.status;
+  }
+  function valueIn(key, field) { return field === "status" ? shown(key) : eff(key)[field]; }
   function allKeys() {
     var extra = Array.from(S.proposed.keys()).concat(Array.from(S.staged.keys())).filter(isNew);
     return Array.from(S.base.keys()).concat(extra.filter(function (k, i) { return extra.indexOf(k) === i; }));
@@ -266,14 +275,16 @@ export const BOARD_JS = String.raw`
   function columns() {
     if (S.filters.group === "priority") return S.data.priorities.map(function (p) { return { field: "priority", value: p }; });
     var st = S.data.statuses.filter(function (s) { return S.filters.done || DONE.indexOf(s) < 0; });
-    allKeys().forEach(function (k) { var s = eff(k).status; if (st.indexOf(s) < 0 && S.data.statuses.indexOf(s) < 0) st.push(s); });
+    allKeys().forEach(function (k) { var s = shown(k); if (st.indexOf(s) < 0 && S.data.statuses.indexOf(s) < 0) st.push(s); });
     return st.map(function (s) { return { field: "status", value: s }; });
   }
 
   function card(k) {
     var b = eff(k), staged = S.staged.has(k), own = owners(b.tags);
     var prop = !staged && S.proposed.get(k);
-    var shown = b.tags.filter(function (t) { return t.indexOf("agent::") !== 0; });
+    var was = S.base.get(k), prs = was ? was.prs : [];
+    var unbacked = b.status === "in-progress" && shown(k) !== "in-progress";
+    var tags = b.tags.filter(function (t) { return t.indexOf("agent::") !== 0; });
     var n = el("article", {
       class: "kb-card p-" + b.priority + (staged ? " staged" : prop ? " proposed" : ""), draggable: isNew(k) && !staged && prop ? "false" : "true", tabindex: "0",
       "aria-label": (isNew(k) ? "New bean: " : k + ": ") + b.title,
@@ -293,15 +304,20 @@ export const BOARD_JS = String.raw`
           : el("span", { class: "kb-pr", title: "Recorded, not sent", text: "recorded" })) : null,
       ]),
       el("p", { class: "kb-title", text: b.title }),
-      own.length || shown.length || b.blockedBy.length ? el("div", { class: "kb-foot" }, [].concat(
+      own.length || tags.length || b.blockedBy.length || prs.length || unbacked ? el("div", { class: "kb-foot" }, [].concat(
+        prs.map(function (p) {
+          return el("a", { class: "wip", href: p.url, target: "_blank", rel: "noreferrer", draggable: "false", title: p.title, text: "PR #" + p.number + (p.draft ? " (draft)" : ""),
+            onclick: function (e) { e.stopPropagation(); }, onkeydown: function (e) { e.stopPropagation(); } });
+        }),
+        unbacked ? [el("span", { class: "more", title: "Its file says in progress, but no open pull request says it works on it", text: "no open PR" })] : [],
         own.map(function (r) { return el("span", { class: "own", text: r }); }),
-        shown.slice(0, 3).map(function (t) {
+        tags.slice(0, 3).map(function (t) {
           return el("span", { class: "tagc", title: "Filter by " + t, text: t, onclick: function (e) {
             e.stopPropagation();
             if (S.filters.tags.indexOf(t) < 0) { S.filters.tags.push(t); changed(); }
           } });
         }),
-        shown.length > 3 ? [el("span", { class: "more", text: "+" + (shown.length - 3) })] : [],
+        tags.length > 3 ? [el("span", { class: "more", text: "+" + (tags.length - 3) })] : [],
         b.blockedBy.length ? [el("span", { class: "blk", text: "blocked by " + b.blockedBy.join(", ") })] : []
       )) : null,
     ]);
@@ -313,11 +329,13 @@ export const BOARD_JS = String.raw`
     var keys = allKeys().filter(function (k) { return matches(eff(k)); });
     countEl.textContent = keys.length === allKeys().length ? keys.length + " beans" : keys.length + " of " + allKeys().length + " beans";
     boardEl.replaceChildren.apply(boardEl, cols.map(function (c) {
-      var items = keys.filter(function (k) { return eff(k)[c.field] === c.value; }).sort(byUrgency);
+      var items = keys.filter(function (k) { return valueIn(k, c.field) === c.value; }).sort(byUrgency);
       var col = el("section", { class: "kb-col c-" + c.value, "aria-label": label(c.value) }, [
         el("header", { class: "kb-colhead" }, [el("h2", { text: label(c.value) }), el("span", { class: "kb-count", text: String(items.length) })]),
         el("div", { class: "kb-list" }, items.length ? items.map(card) : [el("p", { class: "kb-empty", text: "Nothing here" })]),
       ]);
+      // A bean gets into this column by having an open pull request, not by being put there.
+      if (c.field === "status" && c.value === "in-progress") return col;
       col.addEventListener("dragover", function (e) {
         if (!S.drag) return;
         e.preventDefault();
@@ -330,7 +348,7 @@ export const BOARD_JS = String.raw`
         col.classList.remove("over");
         var k = S.drag;
         S.drag = null;
-        if (!k || eff(k)[c.field] === c.value) return;
+        if (!k || valueIn(k, c.field) === c.value) return;
         var patch = {};
         patch[c.field] = c.value;
         stage(k, patch);
@@ -464,7 +482,9 @@ export const BOARD_JS = String.raw`
     var b = creating ? eff("new:") : eff(k);
     var base = creating || isNew(k) ? null : S.base.get(k);
     var title = el("input", { class: "d-title", value: b.title, required: true, maxlength: "200", placeholder: "type(scope): what, in Conventional-Commits form", "aria-label": "Title" });
-    var status = select("Status", b.status, S.data.statuses.map(function (s) { return [s, label(s)]; }));
+    var status = select("Status", b.status, S.data.statuses.filter(function (s) {
+      return s !== "in-progress" || b.status === s;
+    }).map(function (s) { return [s, label(s)]; }));
     var type = select("Type", b.type, S.data.types.map(function (t) { return [t, t]; }));
     var prio = select("Priority", b.priority, S.data.priorities.map(function (p) { return [p, label(p)]; }));
     var ownersEl = el("p", { class: "d-owners" });
@@ -541,7 +561,10 @@ export const BOARD_JS = String.raw`
       boardEl = el("div", { class: "kb-board" });
       trayEl = el("div", { class: "tray", role: "region", "aria-label": "Staged changes" });
       drawerEl = el("div", { class: "drawer-host" });
-      root.replaceChildren.apply(root, buildToolbar().concat([boardEl]));
+      var note = data.work.fetchedAt
+        ? (data.work.error ? "Couldn't refresh the open pull requests (" + data.work.error + "), so In progress is as of " + new Date(data.work.fetchedAt).toLocaleString() + "." : "")
+        : "Couldn't read the open pull requests (" + data.work.error + "), so In progress shows what the bean files say. Reload to try again.";
+      root.replaceChildren.apply(root, buildToolbar().concat(note ? [el("p", { class: "notice", text: note })] : [], [boardEl]));
       document.body.appendChild(trayEl);
       document.body.appendChild(drawerEl);
       render();

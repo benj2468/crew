@@ -412,7 +412,7 @@ export interface BeansData {
  */
 export function beansPage(d: BeansData): SafeHtml {
   return html`<div class="backlog-head"><h1>Backlog</h1>
-<p class="lede">The beans in <code>${d.dir}/</code> at <code>${d.ref}</code>. Drag a card to move it, or open it to edit. Changes wait in the tray below until you propose them as one pull request${
+<p class="lede">The beans in <code>${d.dir}/</code> at <code>${d.ref}</code>. Drag a card to move it, or open it to edit. A bean is in progress while an open pull request, draft or not, says <code>Part of</code> or <code>Completes</code> it. Changes wait in the tray below until you propose them as one pull request${
     d.sends ? ", opened under your gh login" : ", which this server only records (start it with --open-prs to send)"
   }. The board shows a change once its PR is merged and the ref is fetched.</p></div>
 <div id="board" class="kb" data-src="/beans.json" data-propose="/beans/propose" data-sends="${d.sends ? "1" : ""}"><p class="quiet">Loading the backlog…</p></div>

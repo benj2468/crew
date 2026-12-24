@@ -80,6 +80,7 @@ const GH: GhData = {
     security: { agent: "security-engineer", done: "tried", next: "wait", blocked: "waits on a board to test on", at: T("19:30"), url: "https://x/log#1" },
     backend: { agent: "backend-engineer", done: "opened #5", next: "answer review", blocked: "nothing new", at: T("19:16"), url: "https://x/log#2" },
   },
+  work: [],
   closed: [
     { repo: "acme/app", number: 4, title: "fix: old", role: "backend", merged: true, closedAt: T("15:00"), url: "https://github.com/acme/app/pull/4" },
     { repo: "acme/app", number: 3, title: "chore: gone", role: "backend", merged: false, closedAt: T("10:00", "2026-11-20"), url: "u" },

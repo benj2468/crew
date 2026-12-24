@@ -28,6 +28,7 @@ const gh: GhData = {
   statuses: [{ repo: "acme/app", number: 3, title: EVIL, role: "backend", state: "needs-human", rounds: 1, restarts: 0, lastMarker: null }],
   posts: [{ pr: 3, at: "2026-11-28T19:00:00-08:00", kind: "agent", agent: "principal", body: `Ben to confirm: ${EVIL}`, url: "https://github.com/acme/app/pull/3" }],
   logs: { backend: { done: EVIL, next: `\`${EVIL}\` and #12`, blocked: EVIL, at: "2026-11-28T19:00:00-08:00", url: "https://x" } },
+  work: [],
   closed: [{ repo: "acme/app", number: 2, title: EVIL, role: "backend", merged: true, closedAt: "2026-11-28T19:30:00-08:00", url: "https://x" }],
 };
 

@@ -51,6 +51,7 @@ import {
 import { previewEdit, type ProjectSnapshot } from "./preview.js";
 import { GitRef, type RefInfo } from "./project.js";
 import { BEAN_PRIORITIES, BEAN_STATUSES, BEAN_TYPES, beanOwners, beansProposal, beansSettings, listBeans, planBeanChanges } from "./beans.js";
+import { shownWork } from "./beanwork.js";
 import { BOARD_JS } from "./boardjs.js";
 import { LOGO_SVG } from "./logo.js";
 import { RecordingPrClient, submitProposal, type PrClient, type Proposal, type Submitted } from "./proposal.js";
@@ -375,6 +376,7 @@ function projectApp(opts: DashboardOptions): ProjectApp {
     }
     if (path === "/beans.json" && method === "GET") {
       const { beans } = backlog();
+      const state = await ghState(config, key);
       const roles = Object.entries(config.roles).map(([name, r]) => ({
         name,
         title: r.title ?? name,
@@ -391,7 +393,9 @@ function projectApp(opts: DashboardOptions): ProjectApp {
         priorities: BEAN_PRIORITIES,
         types: BEAN_TYPES,
         roles,
-        beans: beans.map((b) => ({ ...b, owners: beanOwners(config, b) })),
+        // When the open PRs were read, and why not if they could not be: "in progress" comes from them.
+        work: { fetchedAt: state.data?.fetchedAt ?? null, error: state.error ?? null },
+        beans: beans.map((b) => ({ ...b, owners: beanOwners(config, b), ...shownWork(b, state.data?.work) })),
       });
     }
     if (path === "/beans/propose" && method === "POST") {
