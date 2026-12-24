@@ -13,6 +13,7 @@ function pr(over: Partial<PrSnapshot>): PrSnapshot {
     headRefName: "crew/backend/thing",
     author: "alice",
     fromFork: false,
+    draft: false,
     labels: [],
     reviews: [],
     handbackAt: null,
@@ -100,6 +101,10 @@ describe("computeStatus", () => {
       [4, "backend"],
       [9, "security"],
     ]);
+  });
+
+  it("calls a draft a draft whatever its labels", () => {
+    expect(computeStatus(c, [pr({ draft: true, labels: [L.needsReview] })])[0]!.state).toBe("draft");
   });
 
   it("reports state, cycle counts and the latest marker", () => {

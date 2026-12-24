@@ -94,13 +94,14 @@ const STATE_HELP: Record<LoopState, string> = {
   approved: "The reviewer approved these; merging is yours.",
   changes: "The author is answering review.",
   "needs-review": "The reviewer picks these up on its next pass.",
+  draft: "The reviewer leaves these alone until they are marked ready for review.",
   untracked: "Agent branches the loop has not labelled yet.",
 };
 
 /** `/prs`: the review pipeline, grouped by what it waits on. */
 export function prsPage(config: Config, gh: GhState, now: Date): SafeHtml {
   const rows = gh.data?.statuses ?? [];
-  const order: LoopState[] = ["needs-human", "approved", "changes", "needs-review", "untracked"];
+  const order: LoopState[] = ["needs-human", "approved", "changes", "needs-review", "untracked", "draft"];
   return html`<h1>Pull requests</h1>${freshness(gh, now) ?? ""}
 ${gh.data && !rows.length ? html`<p class="lede">No open agent pull requests.</p>` : ""}
 ${order.map((state) => {

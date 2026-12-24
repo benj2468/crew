@@ -251,7 +251,9 @@ class Pass {
     const L = this.config.labels;
     const state = this.state(pr);
     if (state === "changes") {
-      const before = (await this.ports.snapshot(pr)).headSha;
+      const now = await this.ports.snapshot(pr);
+      if (now.draft) return false;
+      const before = now.headSha;
       const result = await this.ports.session({ mode: "respond", pr, author: role });
       if (result?.kind === "blocked") {
         await this.escalate(pr, `the author is blocked (${result.reason})`);
@@ -271,6 +273,8 @@ class Pass {
     if (state !== "needs-review") return false;
 
     const read = await this.ports.snapshot(pr);
+    // Turned back into a draft since the pass began.
+    if (read.draft) return false;
     const { rounds, restarts } = cycleCounts(read.reviews, read.handbackAt, this.config.markerTags);
     const round = rounds + 1;
     if (round > cap) {
@@ -371,7 +375,7 @@ class Pass {
 }
 
 /**
- * One review pass: adopt new agent PRs, re-queue stale ones, then drive every
+ * One review pass, over every agent PR but the drafts: adopt new ones, re-queue stale ones, then drive every
  * waiting PR through review ⇄ response, breadth first: each round gives every
  * PR one step (bug fixes first), and rounds repeat until none takes a step.
  * Depth first, one PR's whole cycle (a rework can take many minutes) would
@@ -391,7 +395,7 @@ export async function runReview(config: Config, ports: LoopPorts): Promise<void>
   }
   const agentPrs = snaps.flatMap((s) => {
     const role = agentRoleOf(config, s);
-    return role === null ? [] : [{ s, role }];
+    return role === null || s.draft ? [] : [{ s, role }];
   });
   const order = fixFirst(agentPrs, (p) => p.s);
   for (let moved = true; moved; ) {
