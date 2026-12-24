@@ -211,6 +211,8 @@ button.linkish:hover{color:var(--ink)}
 .kb-foot .own{padding:0 .4rem;border-radius:999px;background:var(--ink);color:var(--paper);font-weight:600}
 .kb-foot .tagc{padding:0 .4rem;border-radius:999px;border:1px solid var(--rule);color:var(--muted);cursor:pointer}
 .kb-foot .tagc:hover{border-color:var(--accent);color:var(--accent)}
+.kb-foot .wip{color:var(--ok);font-weight:600;text-decoration:none}
+.kb-foot .wip:hover{text-decoration:underline}
 .kb-foot .more{color:var(--muted)}
 .kb-foot .blk{color:var(--bad)}
 

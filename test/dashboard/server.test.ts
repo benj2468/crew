@@ -57,6 +57,8 @@ describe("a server of several projects", () => {
     const doc = baseDoc();
     doc.project = "demo-app";
     writeFileSync(join(repo, ".crew", "crew.yaml"), stringify(doc));
+    mkdirSync(join(repo, ".beans"));
+    for (const id of ["wf-1", "wf-2"]) writeFileSync(join(repo, ".beans", `${id}--x.md`), `---\n# ${id}\ntitle: x\nstatus: todo\n---\n`);
     git(repo, "init", "-q", "-b", "main");
     git(repo, "add", ".");
     git(repo, "commit", "-q", "-m", "first");
@@ -67,9 +69,12 @@ describe("a server of several projects", () => {
     writeFileSync(join(runDir, "loop.log"), `${now.toISOString()} [work-backend] → backend (sonnet): Mode: respond 5\n`);
 
     const fetchGh = () => Promise.reject(new Error("offline"));
+    const work = [{ repo: "acme/app", number: 5, title: "fix: x", url: "https://github.com/acme/app/pull/5", draft: true, beans: ["wf-1"] }];
+    const online = (_: unknown, at: Date) => Promise.resolve({ statuses: [], posts: [], logs: {}, closed: [], work, fetchedAt: at.toISOString() });
     server = createMultiDashboard(
       [
         { name: "app", options: { root: repo, runs: new WayfinderRunSource(join(root, "app", "runs")), fetchGh } },
+        { name: "online", options: { root: repo, runs: new WayfinderRunSource(join(root, "app", "runs")), fetchGh: online } },
         { name: "later", options: { root: join(root, "later", "repo"), runs: new WayfinderRunSource(join(root, "later", "runs")), fetchGh } },
       ],
       { log: () => {} },
@@ -104,6 +109,19 @@ describe("a server of several projects", () => {
     expect(body).not.toMatch(/href="\/(?!static\/|p\/)/);
     expect(r.headers.get("set-cookie")).toContain("Path=/p/app/;");
     expect((await get("/p/app/lanes")).status).toBe(200);
+  });
+
+  it("tells the board which beans open PRs are working on, and when it could not find out", async () => {
+    const beans = async (name: string) => (await (await get(`/p/${name}/beans.json`)).json()) as any;
+    const on = await beans("online");
+    expect(on.beans.map((b: any) => [b.id, b.status, b.shownStatus, b.prs.map((p: any) => p.number)])).toEqual([
+      ["wf-1", "todo", "in-progress", [5]],
+      ["wf-2", "todo", "todo", []],
+    ]);
+    expect(on.work.error).toBeNull();
+    const off = await beans("app");
+    expect(off.beans[0]).toMatchObject({ shownStatus: "todo", prs: [] });
+    expect(off.work).toEqual({ fetchedAt: null, error: "offline" });
   });
 
   it("404s an unknown project, and keeps the Host check", async () => {

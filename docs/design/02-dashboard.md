@@ -188,6 +188,19 @@ with `textContent` only (a test refuses `innerHTML` and its kin). It reads
 role's, and an author's `beanTags` in `crew.yaml` lists the tags whose beans
 it owns (`security: {beanTags: [area::auth]}`).
 
+**In progress** is derived too, from open pull requests. A stored status
+reaches the default branch only when its PR merges, by which time the work is
+usually over. So a draft or to-do bean moves to In progress while an open PR,
+draft or not and on any branch, says `Part of <id>` or `Completes <id>` in its
+description, and its card links the PR. Mentioning or filing a bean does not
+count, nor does a PR opened by anyone but the project's humans and agents. A
+bean stored as in progress with no such PR shows under To do, marked "no open
+PR"; completed and scrapped stay as stored. Work with no PR does not show, on
+purpose: it should happen in public, so open a draft PR when starting. The
+column takes no drops and the editor does not offer the status. The PR list
+comes with the home page's GitHub read; when that fails and nothing is cached,
+the board falls back to the stored statuses and says so.
+
 Changes are **staged** in the browser (in `localStorage`, so a reload keeps
 them) and proposed together: `POST /beans/propose` with the page's CSRF
 token. The server trusts none of it: `planBeanChanges` checks every edit
