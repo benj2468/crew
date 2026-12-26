@@ -292,6 +292,20 @@ only as `EXTERNAL`, without their titles. Do not start your own comments with
 See how things stand with `crew status --root .`, or on the dashboard:
 `crew serve --service`, then <http://localhost:4177/>.
 
+### From Claude Code: `/crew`
+
+[`skills/crew`](skills/crew/SKILL.md) is a Claude Code skill that does all of the
+above from a session in the project: `/crew` says what waits on you, and
+`/crew ask security to look at #12` does that. From a clone of this repo,
+install it for every project of yours:
+
+```bash
+mkdir -p ~/.claude/skills && ln -s "$PWD/skills/crew" ~/.claude/skills/crew
+```
+
+With home-manager:
+`home.file.".claude/skills/crew".source = "${inputs.crew}/skills/crew";`
+
 ### Let crew merge
 
 Off by default. In `crew.yaml`:
