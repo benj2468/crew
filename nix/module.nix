@@ -90,6 +90,8 @@ let
       };
     };
 
+  githubEnv = lib.optionalAttrs (cfg.githubHost != null) { GH_HOST = cfg.githubHost; };
+
   # The file `crew service --config` reads. JSON is YAML.
   serviceFile = pkgs.writeText "crew-service.yaml" (
     builtins.toJSON (
@@ -119,6 +121,15 @@ in
     user = mkOption {
       type = types.str;
       description = "The user the teams run as: their Claude login, GitHub App key (`~/.config/crew/apps`) and gh login (to clone).";
+    };
+    githubHost = mkOption {
+      type = types.nullOr types.str;
+      default = null;
+      example = "github.example.com";
+      description = ''
+        The GitHub every project is on, when it is not github.com: a GitHub
+        Enterprise Server, or a `<name>.ghe.com` tenant (`GH_HOST`).
+      '';
     };
     claudeExecutable = mkOption {
       type = types.nullOr types.path;
@@ -232,7 +243,8 @@ in
       }
       // lib.optionalAttrs (cfg.claudePlugins != [ ]) {
         CREW_CLAUDE_PLUGINS = lib.concatMapStringsSep ":" (p: "${p}") cfg.claudePlugins;
-      };
+      }
+      // githubEnv;
       serviceConfig = {
         ExecStart = "${lib.getExe cfg.package} service --config ${serviceFile}";
         Restart = "on-failure";
@@ -251,6 +263,7 @@ in
         pkgs.git
         pkgs.gh
       ];
+      environment = githubEnv;
       serviceConfig = {
         ExecStart = "${lib.getExe cfg.package} serve --service --config ${serviceFile} --listen ${cfg.socketAddr}${
           lib.concatMapStrings (h: " --allow-host ${lib.escapeShellArg h}") cfg.allowedHosts

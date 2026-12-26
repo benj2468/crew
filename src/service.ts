@@ -204,11 +204,11 @@ export function transientUnitArgv(o: {
   ];
 }
 
-const PASSED_ON = /^(PATH|HOME|USER|LANG|LC_[A-Z]+|TZ|TZDIR|SSL_CERT_FILE|NIX_SSL_CERT_FILE|NIX_PATH|NIX_LD|NIX_LD_LIBRARY_PATH|DBUS_SESSION_BUS_ADDRESS|XDG_[A-Z_]+|CREW_[A-Z_]+)$/;
+const PASSED_ON = /^(PATH|HOME|USER|LANG|LC_[A-Z]+|TZ|TZDIR|SSL_CERT_FILE|NIX_SSL_CERT_FILE|NIX_PATH|NIX_LD|NIX_LD_LIBRARY_PATH|DBUS_SESSION_BUS_ADDRESS|XDG_[A-Z_]+|CREW_[A-Z_]+|GH_HOST|NODE_EXTRA_CA_CERTS)$/;
 
 /**
  * The environment a run is started with: what it needs to find its tools,
- * Claude Code and the App key, and to start its own scopes. A transient unit
+ * Claude Code, GitHub and the App key, and to start its own scopes. A transient unit
  * would otherwise get the user manager's bare environment. Nothing else is
  * passed, the operator's GitHub tokens least of all.
  */

@@ -9,6 +9,7 @@
  */
 import type { Problem } from "../check.js";
 import type { Config } from "../config.js";
+import { githubUrl } from "../host.js";
 import type { GhData } from "./ghdata.js";
 import { relTime } from "./humanize.js";
 import { html, type HtmlValue, type SafeHtml } from "./html.js";
@@ -73,7 +74,7 @@ export const usd = (n: number) => `$${n.toFixed(2)}`;
 /** A link to a role's page. */
 export const roleLink = (role: string) => html`<a href="/roles/${encodeURIComponent(role)}">${role}</a>`;
 /** A pull request's GitHub URL. */
-export const prUrl = (config: Config, n: number) => `https://github.com/${config.repos[0]}/pull/${n}`;
+export const prUrl = (config: Config, n: number) => `${githubUrl()}/${config.repos[0]}/pull/${n}`;
 /** A link to a pull request on GitHub. */
 export const prLink = (config: Config, n: number, label?: string) => html`<a href="${prUrl(config, n)}" rel="noreferrer">${label ?? `#${n}`}</a>`;
 /** A link to a run's page. */
@@ -116,7 +117,7 @@ export function inlineText(config: Config, text: string): SafeHtml {
   for (const m of plain.matchAll(re)) {
     parts.push(plain.slice(last, m.index));
     if (m[1] !== undefined) parts.push(html`<code>${m[1]}</code>`);
-    else parts.push(html`<a href="https://github.com/${config.repos[0]}/issues/${m[2]!}" rel="noreferrer">#${m[2]!}</a>`);
+    else parts.push(html`<a href="${githubUrl()}/${config.repos[0]}/issues/${m[2]!}" rel="noreferrer">#${m[2]!}</a>`);
     last = m.index! + m[0].length;
   }
   parts.push(plain.slice(last));

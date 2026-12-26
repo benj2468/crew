@@ -15,6 +15,10 @@ export const BACKEND_KINDS = ["claude-login", "oauth-token", "api-key"] as const
 /** How the reviewer posts. See design 01, "Communication". */
 export const REVIEW_STYLES = ["comments", "github-review"] as const;
 
+/** How a PR is merged, as GitHub names it. */
+export const MERGE_METHODS = ["merge", "squash", "rebase"] as const;
+export type MergeMethod = (typeof MERGE_METHODS)[number];
+
 /**
  * Commands that may appear in `schedule:` besides author role names. `review`,
  * `sweep` and `poke` are run by the orchestrator, not tied to one role.
@@ -107,6 +111,13 @@ export const ConfigSchema = z.object({
   github: z.object({ app: z.string().regex(/^[a-z0-9-]+$/, "an App slug").optional() }).default({}),
   backend: z.object({ kind: z.enum(BACKEND_KINDS).default("claude-login") }).default({ kind: "claude-login" }),
   review: z.object({ style: z.enum(REVIEW_STYLES).default("comments") }).default({ style: "comments" }),
+  /**
+   * Let crew merge the PRs its reviewer approved, this way, once GitHub calls
+   * them mergeable (checks green, the branch's rules met). Left out, only
+   * humans merge. A gate, `lane=out` or a change to the team's own rules
+   * still waits for a human.
+   */
+  merge: z.enum(MERGE_METHODS).optional(),
   /** Branch prefix that attributes a PR to a role; must contain `{role}`. */
   branchPrefix: z.string().includes("{role}", { message: "branchPrefix must contain {role}" }).default("crew/{role}/"),
   labels: z

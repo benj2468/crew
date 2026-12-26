@@ -9,6 +9,7 @@
  * write the base branch or be mistaken for an agent's PR.
  */
 import { branchPrefixFor, type Config } from "../config.js";
+import { githubUrl } from "../host.js";
 
 /** One file the PR changes, as a path relative to the control repo's root. */
 export interface FileChange {
@@ -200,6 +201,6 @@ export class RecordingPrClient implements PrClient {
   }
   async openPullRequest(repo: string, pr: { title: string; body: string; head: string; base: string }): Promise<{ number: number; url: string }> {
     this.calls.push({ op: "openPullRequest", repo, title: pr.title, head: pr.head, base: pr.base });
-    return { number: 0, url: `(not sent) https://github.com/${repo}/compare/${pr.base}...${pr.head}` };
+    return { number: 0, url: `(not sent) ${githubUrl()}/${repo}/compare/${pr.base}...${pr.head}` };
   }
 }

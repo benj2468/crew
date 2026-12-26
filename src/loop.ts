@@ -13,11 +13,11 @@
  * reviewer and never change a PR's state themselves: a step counts as moving
  * the PR only through the review around them.
  */
-import { roleLabelFor, type Config } from "./config.js";
-import { Gates } from "./gates.js";
+import { roleLabelFor, type Config, type MergeMethod } from "./config.js";
+import { Gates, ownRules } from "./gates.js";
 import { cycleCounts, parseMarker, type Marker } from "./markers.js";
 import { hasPeerReview, peerRequests } from "./peers.js";
-import { fixFirst, lastMarker, planReview, type PrRef } from "./plan.js";
+import { fixFirst, lastMarker, mergeReady, planReview, type PrRef } from "./plan.js";
 import { agentRoleOf, loopState, type LoopState, type PrSnapshot } from "./status.js";
 import type { RunResult, Task } from "./task.js";
 
@@ -33,6 +33,8 @@ export interface LoopPorts {
   comment(pr: PrRef, body: string): Promise<void>;
   /** Close a PR, leaving its branch. Only the loop closes, and only on a reviewer's reject. */
   close(pr: PrRef): Promise<void>;
+  /** Merge a PR if its head is still `sha`. Rejects when GitHub refuses. */
+  merge(pr: PrRef, sha: string, method: MergeMethod): Promise<void>;
   /** Run one agent session to completion. Null when it gave no readable result (or failed). */
   session(task: Task): Promise<RunResult | null>;
   /** Wait, so GitHub's reads can catch up with a session's writes. */
@@ -44,6 +46,9 @@ export interface LoopPorts {
 /** How many times to re-read a PR for a review's marker before deciding the review posted none. */
 const MARKER_READS = 4;
 const MARKER_WAIT_MS = 5_000;
+
+/** GitHub lists at most this many of a PR's files. */
+const MAX_LISTED_FILES = 3_000;
 
 /** The label change that leaves exactly `want` among the state labels. */
 export function labelEdits(config: Config, have: readonly string[], want: string): { add: string[]; remove: string[] } {
@@ -168,8 +173,8 @@ class Pass {
 
   /**
    * Why an approved PR still needs a human: the reviewer judged it outside its
-   * author's lane (`lane=out` on the approval), or it trips a gate. Empty if
-   * neither.
+   * author's lane (`lane=out` on the approval), it trips a gate, or crew would
+   * otherwise merge a change to the team's own rules. Empty if none.
    */
   gateReason(role: string, snap: PrSnapshot, m: Marker): string {
     const files = snap.files.map((path) => ({ repo: snap.repo, path }));
@@ -179,7 +184,33 @@ class Pass {
       const hit = files.filter((f) => this.gates.gatesFor(f).includes(g.name)).map((f) => f.path);
       if (hit.length) reasons.push(`it touches ${g.name} (${hit.join(", ")})`);
     }
+    if (this.config.merge) {
+      const rules = ownRules(this.config, files);
+      if (rules.length) reasons.push(`it changes the team's own rules (${rules.join(", ")})`);
+      if (files.length >= MAX_LISTED_FILES) reasons.push("it changes more files than GitHub lists, so the gates cannot be checked");
+    }
     return reasons.join("; ");
+  }
+
+  /**
+   * Merge an approved PR, if it is ready. One that needs a human goes to them
+   * instead, unless a human has handed it back since the approval: that is
+   * their sign-off. A refusal leaves it approved, for a human or a later pass.
+   */
+  async merge(pr: PrRef, role: string): Promise<void> {
+    if (!this.config.merge) return;
+    const snap = await this.ports.snapshot(pr);
+    if (!mergeReady(this.config, snap)) return;
+    const signedOff = cycleCounts(snap.reviews, snap.handbackAt, this.config.markerTags).rounds === 0;
+    const why = signedOff ? "" : this.gateReason(role, snap, lastMarker(this.config, snap)!);
+    if (why) return this.flagHuman(pr, why);
+    this.#state.set(key(pr), "untracked"); // one try a pass
+    try {
+      await this.ports.merge(pr, snap.headSha, this.config.merge);
+      this.ports.log(`#${pr.number} merged (${this.config.merge})`);
+    } catch (e) {
+      this.ports.log(`#${pr.number} approved but not merged: ${(e as Error).message}`);
+    }
   }
 
   markerCount(snap: PrSnapshot): number {
@@ -243,8 +274,9 @@ class Pass {
   /**
    * Advance one PR by one step: a review (with the author's notes run, when an
    * approval carries notes) or the author's response. Returns whether a
-   * session ran, so a pass knows when nothing is left to do. A PR that is
-   * approved, escalated or waiting outside the loop takes no step.
+   * session ran, so a pass knows when nothing is left to do. An
+   * approved PR is merged if crew may, which is no session. An escalated one,
+   * or one waiting outside the loop, takes no step.
    */
   async step(pr: PrRef, role: string): Promise<boolean> {
     const { roundsPerCycle: cap, restartsPerCycle: maxRestarts } = this.config.limits;
@@ -270,6 +302,7 @@ class Pass {
       await this.setState(pr, L.needsReview);
       return true;
     }
+    if (state === "approved") await this.merge(pr, role);
     if (state !== "needs-review") return false;
 
     const read = await this.ports.snapshot(pr);

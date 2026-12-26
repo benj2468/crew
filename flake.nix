@@ -80,6 +80,7 @@
             projects.demo.repo = "alice/demo";
             serveDashboard = true;
             socketAddr = "100.64.0.7:4177";
+            githubHost = "ghe.acme.com";
             allowedHosts = [ "box.tailnet.ts.net" ];
           };
           dash = withDash.config.systemd.user.services.crew-dashboard;
@@ -121,6 +122,9 @@
             assert expect "runs' extra PATH" (builtins.elem pkgs.cargo svc.path) true;
             assert expect "sessions' plugins" svc.environment.CREW_CLAUDE_PLUGINS "${./src}:${./test}";
             assert expect "no plugins unless asked" (withDash.config.systemd.user.services.crew.environment ? CREW_CLAUDE_PLUGINS) false;
+            assert expect "github.com unless told" (svc.environment ? GH_HOST) false;
+            assert expect "service's GitHub" withDash.config.systemd.user.services.crew.environment.GH_HOST "ghe.acme.com";
+            assert expect "dashboard's GitHub" dash.environment.GH_HOST "ghe.acme.com";
             assert expect "no timers" (lib.filter (lib.hasPrefix "crew") (lib.attrNames sys.config.systemd.user.timers)) [ ];
             assert expect "linger" sys.config.users.users.alice.linger true;
             assert expect "nix-ld for the SDK's binary" sys.config.programs.nix-ld.enable true;

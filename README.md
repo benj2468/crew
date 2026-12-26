@@ -4,7 +4,7 @@
 
 A team of headless Claude Code agents working together on one project.
 Each agent owns a lane of the code, a reviewer agent drives every pull request to
-a verdict, and a human signs off and merges. crew is the orchestrator: who runs
+a verdict, and a human signs off and merges (or lets crew merge what was approved). crew is the orchestrator: who runs
 when, the guardrails, and the loop's state (kept on GitHub, not on disk).
 
 - **[Start here](#start-here)**: have your agent build the team
@@ -96,7 +96,8 @@ Never print, copy or commit the App's `key.pem`.
    request changes, or reject. It can ask other authors for a peer review.
 3. The author answers the review, and the two go back and forth. After a set
    number of rounds the PR goes to a human.
-4. A **human** merges. Agents cannot merge, close PRs or change labels.
+4. A **human** merges, or crew does if you [let it](#let-crew-merge). Agents
+   cannot merge, close PRs or change labels.
 
 The team's config and prompts live in your repo, usually under `.crew/`. crew
 reads them **at the default branch**, never from a working tree, so an agent
@@ -128,6 +129,20 @@ If `npm link` is refused for lack of permission, run
 `npm config set prefix ~/.local` first, and have `~/.local/bin` on your PATH.
 
 On NixOS, use the [module](#deploy-on-nixos) instead.
+
+**Not on github.com?** For GitHub Enterprise Server or a `<name>.ghe.com`
+tenant, set `GH_HOST` (the variable `gh` itself reads) wherever crew runs, your
+shell and the service's unit alike:
+
+```bash
+export GH_HOST=github.example.com
+gh auth login --hostname "$GH_HOST"
+```
+
+Repos in `crew.yaml` and `service.yaml` stay `owner/name`, all on that one host.
+To give crew a token by hand on a server, use `GH_ENTERPRISE_TOKEN`, as with
+`gh`. If the server's certificate is from a private CA, also set
+`NODE_EXTRA_CA_CERTS` to its file.
 
 ### 2. Create the GitHub App the agents act as
 
@@ -277,6 +292,36 @@ only as `EXTERNAL`, without their titles. Do not start your own comments with
 See how things stand with `crew status --root .`, or on the dashboard:
 `crew serve --service`, then <http://localhost:4177/>.
 
+### Let crew merge
+
+Off by default. In `crew.yaml`:
+
+```yaml
+merge: squash     # or merge, or rebase
+```
+
+crew then merges a PR once its reviewer has approved the current commit and
+GitHub calls the PR ready: no conflicts, every check green, and the branch's
+rules met. If your branch protection asks for a human's approval, crew merges
+after you give it. If the token may not merge, crew logs that and leaves the PR
+to you. With `poke` scheduled, a PR that becomes ready is merged within minutes.
+
+These still wait for a human:
+
+- a PR labelled `crew::needs-human`: it trips a gate, or left its author's lane;
+- a change to the team's own rules: `.crew/`, `.claude/`, `CLAUDE.md`,
+  `crew.yaml` and the prompts it names. Gate the config yourself if it has
+  another name;
+- a PR where a human has the last word, until an agent answers. That includes
+  an approval with text in it; leave the text empty to let the PR through.
+
+On a PR crew approved and then handed to you, removing `crew::needs-human` is
+your sign-off, and crew merges it.
+
+**Protect the branch first**, with required checks. Without protection, the
+reviewer agent's word alone puts code on your default branch, and all agents
+post as the same App, so nothing on GitHub proves which one wrote an approval.
+
 ## Running under crew
 
 For the agents on a team. Your task message and prompts say what to do. This is the protocol that crew
@@ -393,6 +438,8 @@ The service owns its copy of each repo. It clones it into
 branch an agent has checked out is locked in yours. The worktrees persist
 between runs only for their build caches; every session starts from a reset,
 cleaned tree.
+
+For a GitHub other than github.com, set `githubHost = "github.example.com";`.
 
 The generated config is also at `/etc/crew/service.yaml`, for
 `crew service --plan --config /etc/crew/service.yaml`.

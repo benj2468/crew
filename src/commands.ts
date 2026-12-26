@@ -10,6 +10,7 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { resolveAppDir, loadAppCredentials } from "./appauth.js";
 import { parseConfig, type Config } from "./config.js";
 import { configAccess, fetchSnapshots, mintInstallationToken, type GitHubAccess } from "./github.js";
+import { githubHost } from "./host.js";
 import { runReview, runSweep, runWork } from "./loop.js";
 import { feedbackDue, planReview, reviewDue, type ReviewsStarted } from "./plan.js";
 import { RATE_LIMIT_WAIT_MS, Run, showAt } from "./runner.js";
@@ -229,7 +230,7 @@ export async function poke(
 export async function cmdAppToken(slug: string, repo: string): Promise<number> {
   const dir = join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "crew");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const path = join(dir, `token-${slug}-${repo.replace("/", "_")}.json`);
+  const path = join(dir, `token-${githubHost()}-${slug}-${repo.replace("/", "_")}.json`);
   let cache: CachedToken | null = null;
   try {
     cache = JSON.parse(readFileSync(path, "utf8")) as CachedToken;

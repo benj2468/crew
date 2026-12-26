@@ -5,6 +5,7 @@
  */
 import { accessSync, constants, statSync } from "node:fs";
 import { join } from "node:path";
+import { githubHost, githubUrl, tokenVars } from "./host.js";
 
 /** How to wrap a session's process. Each layer is guardrail 4 of design 01 (host limits). */
 export interface WrapOptions {
@@ -95,22 +96,22 @@ export interface SessionIdentity {
 
 /**
  * Git config, by environment, that takes GitHub over HTTPS with gh as the
- * credential helper: an `ssh` remote (`git@github.com:…`) then works on a host
+ * credential helper: an `ssh` remote (`git@<host>:…`) then works on a host
  * or unit with no ssh, and pushes act as whoever gh acts as.
  */
-const GIT_HTTPS = {
+const gitHttps = (base: Readonly<Record<string, string | undefined>>) => ({
   GIT_CONFIG_COUNT: "2",
-  GIT_CONFIG_KEY_0: "url.https://github.com/.insteadOf",
-  GIT_CONFIG_VALUE_0: "git@github.com:",
-  GIT_CONFIG_KEY_1: "credential.https://github.com.helper",
+  GIT_CONFIG_KEY_0: `url.${githubUrl(base)}/.insteadOf`,
+  GIT_CONFIG_VALUE_0: `git@${githubHost(base)}:`,
+  GIT_CONFIG_KEY_1: `credential.${githubUrl(base)}.helper`,
   GIT_CONFIG_VALUE_1: "!gh auth git-credential",
-} as const;
+});
 
-/** The environment for crew's own git calls: `base` plus {@link GIT_HTTPS}. */
+/** The environment for crew's own git calls: `base` plus {@link gitHttps}. */
 export function gitEnv(base: Readonly<Record<string, string | undefined>>): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(base)) if (v !== undefined) env[k] = v;
-  return Object.assign(env, GIT_HTTPS);
+  return Object.assign(env, gitHttps(base));
 }
 
 /**
@@ -123,9 +124,9 @@ export function gitEnv(base: Readonly<Record<string, string | undefined>>): Reco
 export function sessionEnv(base: Readonly<Record<string, string | undefined>>, id: SessionIdentity): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(base)) if (v !== undefined) env[k] = v;
-  for (const k of ["GH_TOKEN", "GITHUB_TOKEN", "VIRTUAL_ENV", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"]) delete env[k];
+  for (const k of ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "VIRTUAL_ENV", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"]) delete env[k];
   env.ENABLE_CLAUDEAI_MCP_SERVERS = "false";
-  Object.assign(env, GIT_HTTPS);
+  Object.assign(env, gitHttps(base));
   if (id.binDir) env.PATH = env.PATH ? `${id.binDir}:${env.PATH}` : id.binDir;
   if (id.ghConfigDir) env.GH_CONFIG_DIR = id.ghConfigDir;
   if (id.git) {
@@ -185,13 +186,16 @@ const sq = (s: string) => `'${s.replaceAll("'", `'"'"'`)}'`;
  * A `gh` that acts as the App: each call asks `tokenCommand` for a token
  * (cached, refreshed before expiry) and runs the real `gh` with it and an
  * empty config dir. If no token can be had, it fails rather than falling back
- * to the operator's login.
+ * to the operator's login. The host is fixed first, so a session that sets
+ * GH_HOST cannot have the App's credentials sent elsewhere.
  */
-export function ghWrapperScript(opts: { tokenCommand: readonly string[]; gh: string; ghConfigDir: string }): string {
+export function ghWrapperScript(opts: { tokenCommand: readonly string[]; gh: string; ghConfigDir: string; host: string }): string {
+  const [tokenVar] = tokenVars(opts.host);
   return [
     "#!/usr/bin/env bash",
-    `GH_TOKEN=$(${opts.tokenCommand.map(sq).join(" ")}) || exit 1`,
-    `export GH_TOKEN GH_CONFIG_DIR=${sq(opts.ghConfigDir)}`,
+    `export GH_HOST=${sq(opts.host)}`,
+    `${tokenVar}=$(${opts.tokenCommand.map(sq).join(" ")}) || exit 1`,
+    `export ${tokenVar} GH_CONFIG_DIR=${sq(opts.ghConfigDir)}`,
     `exec ${sq(opts.gh)} "$@"`,
     "",
   ].join("\n");

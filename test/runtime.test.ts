@@ -73,6 +73,15 @@ describe("sessionEnv", () => {
     expect(env.GIT_CONFIG_VALUE_1).toBe("!gh auth git-credential");
   });
 
+  it("follows GH_HOST to another GitHub, without the operator's tokens for it", () => {
+    const env = sessionEnv({ ...base, GH_HOST: "ghe.acme.com", GH_ENTERPRISE_TOKEN: "op" }, {});
+    expect(env.GH_HOST).toBe("ghe.acme.com");
+    expect(env.GH_ENTERPRISE_TOKEN).toBeUndefined();
+    expect(env.GIT_CONFIG_KEY_0).toBe("url.https://ghe.acme.com/.insteadOf");
+    expect(env.GIT_CONFIG_VALUE_0).toBe("git@ghe.acme.com:");
+    expect(env.GIT_CONFIG_KEY_1).toBe("credential.https://ghe.acme.com.helper");
+  });
+
   it("acts as the App when given its identity: gh first on PATH, an empty gh config, commits as the bot", () => {
     const env = sessionEnv(base, {
       binDir: "/run/bin",
@@ -156,10 +165,15 @@ describe("App tokens", () => {
   });
 
   it("wraps gh so every call gets a fresh App token, and fails rather than falling back", () => {
-    const script = ghWrapperScript({ tokenCommand: ["/n/node", "/crew/cli.js", "app", "token", "--root", "/r w"], gh: "/nix/gh", ghConfigDir: "/s/gh" });
+    const script = ghWrapperScript({ tokenCommand: ["/n/node", "/crew/cli.js", "app", "token", "--root", "/r w"], gh: "/nix/gh", ghConfigDir: "/s/gh", host: "github.com" });
     expect(script.startsWith("#!/usr/bin/env bash\n")).toBe(true);
     expect(script).toContain("GH_TOKEN=$('/n/node' '/crew/cli.js' 'app' 'token' '--root' '/r w') || exit 1");
     expect(script).toContain("export GH_TOKEN GH_CONFIG_DIR='/s/gh'");
     expect(script).toContain(`exec '/nix/gh' "$@"`);
+  });
+
+  it("gives gh a server's token in the variable gh reads for servers, and fixes the host before asking for it", () => {
+    const script = ghWrapperScript({ tokenCommand: ["crew"], gh: "/gh", ghConfigDir: "/s", host: "ghe.acme.com" });
+    expect(script).toContain("export GH_HOST='ghe.acme.com'\nGH_ENTERPRISE_TOKEN=$('crew') || exit 1\nexport GH_ENTERPRISE_TOKEN ");
   });
 });

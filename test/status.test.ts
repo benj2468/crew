@@ -20,6 +20,7 @@ function pr(over: Partial<PrSnapshot>): PrSnapshot {
     headSha: "abc123",
     files: [],
     lastWord: null,
+    mergeable: false,
     ...over,
   };
 }

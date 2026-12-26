@@ -39,11 +39,18 @@ describe("toSnapshot", () => {
       headSha: "abc123",
       files: [],
       lastWord: null,
+      mergeable: false,
     });
   });
 
   it("knows a draft", () => {
     expect(toSnapshot(c, "acme/app", { ...pull, draft: true }, [], [], []).draft).toBe(true);
+  });
+
+  it("takes GitHub's word on whether it can be merged", () => {
+    const of = (mergeable_state?: string) => toSnapshot(c, "acme/app", { ...pull, ...(mergeable_state && { mergeable_state }) }, [], [], []).mergeable;
+    expect(["clean", "has_hooks"].map(of)).toEqual([true, true]);
+    expect(["blocked", "unstable", "behind", "dirty", "unknown", undefined].map(of)).toEqual(Array(6).fill(false));
   });
 
   it("marks a PR whose head lives in another repo as a fork", () => {

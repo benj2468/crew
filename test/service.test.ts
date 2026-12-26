@@ -201,6 +201,7 @@ describe("jobEnv", () => {
         CREW_APP_DIR: "/apps",
         XDG_RUNTIME_DIR: "/run/user/1000",
         NIX_LD: "/ld",
+        GH_HOST: "ghe.acme.com",
         GH_TOKEN: "secret",
         INVOCATION_ID: "abc",
         UNSET: undefined,
@@ -212,6 +213,7 @@ describe("jobEnv", () => {
       CREW_APP_DIR: "/apps",
       XDG_RUNTIME_DIR: "/run/user/1000",
       NIX_LD: "/ld",
+      GH_HOST: "ghe.acme.com",
     });
   });
 });

@@ -4,7 +4,7 @@
 # Validate a change with `crew check --root .`.
 project: myproject
 repos: [acme/myproject]
-# GitHub logins whose word outranks every agent's. Only they merge.
+# GitHub logins whose word outranks every agent's. Only they merge, unless `merge:` is on.
 humans: [alice]
 # The App the agents act as (`crew app create` prints its slug), and its login.
 github: {app: crew-acme}
@@ -41,6 +41,10 @@ gates:
     note: This changes the agents' own rules. Say what they could do after it that they cannot do now.
 
 limits: {wipPerRole: 2, roundsPerCycle: 3, restartsPerCycle: 1, runTimeout: 60m}
+
+# Let crew merge what the reviewer approves (merge, squash or rebase). A gated
+# PR still waits for a human. Protect the default branch before you turn it on.
+# merge: squash
 
 # Cron, in the host's time zone. Uncomment once a run by hand has gone well.
 # schedule:

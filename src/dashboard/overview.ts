@@ -11,6 +11,7 @@ import { isBlocking, openQuestions, type GhData, type LogRecord, type Question }
 import { cronInterval, describeCron, duration, modelName, nextRun, reasonPhrases, taskPhrase } from "./humanize.js";
 import type { Run, Session } from "./runs.js";
 import { agentToRole, outOfLanePrs, prOwners, roleStats } from "./stats.js";
+import { prUrl } from "./ui.js";
 
 /** Everything the overview reads. `gh` is absent until GitHub has answered once. */
 export interface OverviewInput {
@@ -62,7 +63,6 @@ function oneLine(s: string, max = 180): string {
   return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line;
 }
 
-const prUrl = (config: Config, n: number) => `https://github.com/${config.repos[0]}/pull/${n}`;
 const ms = (iso: string) => Date.parse(iso);
 
 /** A session with its run and the role it belongs to. */

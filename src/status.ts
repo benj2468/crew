@@ -35,6 +35,8 @@ export interface PrSnapshot {
    * agents. Strangers' posts never take the last word.
    */
   lastWord: { at: string; trust: "human" | "team" } | null;
+  /** GitHub would merge it now, checks green. False when not asked or not yet known. */
+  mergeable: boolean;
 }
 
 /**

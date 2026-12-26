@@ -26,6 +26,7 @@ import { authorNames } from "./runner.js";
 import { parseConfig, type Config, type RepoPath } from "./config.js";
 import { permissionProblems } from "./appauth.js";
 import { configAccess, fetchSnapshots, operatorOctokit, type GitHubAccess } from "./github.js";
+import { apiUrl } from "./host.js";
 import { feedbackDue, formatPlan, planReview, planWork } from "./plan.js";
 import { computeStatus, formatStatus } from "./status.js";
 
@@ -68,7 +69,10 @@ options:
   --checkout <alias=dir>   (check) a local checkout of another project repo; repeatable
   --ref <ref>              (work, review, sweep, poke) where config and prompts are read (default: origin/HEAD)
   --state <dir>            (work, review, sweep, poke) runs, lock and gh config (default: ~/.local/state/crew/<project>)
-  --worktrees <path>       (work, review, sweep) per-role worktree, {role} substituted (default: <state>/worktrees/{role})`;
+  --worktrees <path>       (work, review, sweep) per-role worktree, {role} substituted (default: <state>/worktrees/{role})
+
+environment:
+  GH_HOST                  the GitHub to use when it is not github.com, e.g. github.example.com`;
 
 function loadConfig(root: string, configPath: string | undefined): Config {
   const path =
@@ -197,7 +201,7 @@ async function cmdAppCreate(opts: { name?: string; org?: string; port: string; d
         return;
       }
       try {
-        const { data } = await new Octokit().rest.apps.createFromManifest({ code });
+        const { data } = await new Octokit({ baseUrl: apiUrl() }).rest.apps.createFromManifest({ code });
         const { keyPath, infoPath } = saveAppCredentials(opts.dir, data as unknown as AppConversion);
         const install = `${data.html_url}/installations/new`;
         res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(

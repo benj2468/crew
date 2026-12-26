@@ -38,7 +38,7 @@ a second, real project would need.
 | **Role** | One agent identity: a prompt, a model, a budget and a kind (`author` or `reviewer`). |
 | **Lane** | What an author role owns, described in prose: the code, the invariants it answers for, and where its edges are. Not a path list: whether a PR leaves its lane is the reviewer's judgement (see "Lanes"). |
 | **Gate** | A path set or condition that sends an approved PR to a human whoever wrote it: keys, credentials, the wire format, a PR the reviewer judges out of lane. |
-| **Human** | A GitHub login whose word outranks every agent's. Only humans merge. |
+| **Human** | A GitHub login whose word outranks every agent's. Only humans merge, unless `merge:` lets crew. |
 | **Run** | One agent session: one role, one mode (`work`, `respond`, `notes`, `review`, `peer-review`, `sweep`), one bounded task. |
 | **Cycle** | The review rounds on one PR between two human hand-backs. Capped. |
 
@@ -86,8 +86,8 @@ schedule:
 
 **The config, the prompts and crew itself are read from the control repo's
 default branch, never from a working tree.** An agent cannot edit its own
-rules, and if it opens a PR that tries, it lands like any other PR: through
-review and a human merge. (wayfinder: `AGENT_REF`, `git archive` of
+rules, and if it opens a PR that tries, it lands only through review and a
+human's sign-off, even when crew merges other PRs itself. (wayfinder: `AGENT_REF`, `git archive` of
 `origin/main`.)
 
 ## State
@@ -117,6 +117,15 @@ PR states: `crew::needs-review → crew::changes → crew::approved`, plus
 `crew::needs-human` as the off switch. Removing `needs-human` hands the PR back
 and starts a new cycle. The orchestrator owns every label; agents own only
 content.
+
+With `merge:` set, the orchestrator merges an approved PR itself once the
+reviewed commit is still the head, GitHub reports it `clean` (checks green,
+branch rules met), and no human is waiting for an answer. The merge names the
+reviewed sha, so a push in between makes GitHub refuse it. A PR that trips a
+gate, left its lane, or changes the team's own rules goes to a human first;
+their removing `needs-human` is the sign-off. It is off by default, because on
+an unprotected branch it makes the reviewer agent the only check. Agents still
+cannot merge.
 
 A draft PR is outside the loop: it is not labelled, reviewed or answered until
 it is marked ready for review, so work can be in the open from its first

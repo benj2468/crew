@@ -18,6 +18,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { defaultRef, poke, runConfig, selfArgv } from "./commands.js";
 import type { Config } from "./config.js";
 import { configAccess, type GitHubAccess } from "./github.js";
+import { githubUrl } from "./host.js";
 import { gitEnv } from "./runtime.js";
 import { describeSchedule, dueKeys, jobEnv, jobFor, transientUnitArgv, type FiredAt, type ServiceConfig, type ServiceProject } from "./service.js";
 
@@ -96,7 +97,7 @@ class Project {
     if (existsSync(join(this.p.checkout, ".git"))) return;
     mkdirSync(dirname(this.p.checkout), { recursive: true });
     this.log(`cloning ${this.p.repo} into ${this.p.checkout}`);
-    git(["clone", "-q", `https://github.com/${this.p.repo}.git`, this.p.checkout]);
+    git(["clone", "-q", `${githubUrl()}/${this.p.repo}.git`, this.p.checkout]);
   }
 
   /**

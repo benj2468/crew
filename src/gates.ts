@@ -7,7 +7,19 @@
  * (design 01, "Lanes").
  */
 import picomatch from "picomatch";
-import { parsePathspec, type Config, type RepoPath } from "./config.js";
+import { parsePathspec, promptFiles, type Config, type RepoPath } from "./config.js";
+
+/**
+ * Those of `files` that say how the agents behave: crew's config and prompts,
+ * and what Claude Code reads. crew never merges a change to them by itself,
+ * gated or not. A config kept under another name needs a gate of its own.
+ */
+export function ownRules(config: Config, files: readonly RepoPath[]): string[] {
+  const named = new Set([...Object.keys(config.roles).flatMap((r) => promptFiles(config, r).map((f) => f.path)), config.env.settings]);
+  return files
+    .filter((f) => /(^|\/)(\.crew\/|\.claude\/|crew\.yaml$|CLAUDE\.md$)/.test(f.path) || (f.repo === config.repos[0] && named.has(f.path)))
+    .map((f) => f.path);
+}
 
 /** A compiled pathspec. */
 type Matcher = (p: RepoPath) => boolean;

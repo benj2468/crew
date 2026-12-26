@@ -9,6 +9,7 @@
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { githubUrl } from "./host.js";
 
 /**
  * The repository permissions crew's App gets: read and write code, PRs and
@@ -87,8 +88,8 @@ export function defaultAppName(owner: AppOwner, login: string): string {
 export function manifestPostUrl(owner: AppOwner, state: string): string {
   const base =
     owner.kind === "user"
-      ? "https://github.com/settings/apps/new"
-      : `https://github.com/organizations/${encodeURIComponent(owner.login)}/settings/apps/new`;
+      ? `${githubUrl()}/settings/apps/new`
+      : `${githubUrl()}/organizations/${encodeURIComponent(owner.login)}/settings/apps/new`;
   return `${base}?state=${encodeURIComponent(state)}`;
 }
 

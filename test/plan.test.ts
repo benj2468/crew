@@ -23,6 +23,7 @@ function pr(over: Partial<PrSnapshot>): PrSnapshot {
     headSha: "beef01",
     files: ["server/a.rs"],
     lastWord: null,
+    mergeable: false,
     ...over,
   };
 }
@@ -86,6 +87,16 @@ describe("planReview", () => {
       pr({ labels: ["crew::backend", L.approved], reviews: [marker("2026-11-01T00:00:00Z", "verdict=approve sha=beef01")] }),
     ]);
     expect(steps).toEqual([]);
+  });
+
+  it("plans a merge for an approved PR only when the config allows it and GitHub is ready", () => {
+    const on = cfg({ ...doc, merge: "squash" });
+    const ready = pr({ labels: ["crew::backend", L.approved], reviews: [marker("2026-11-01T00:00:00Z", "verdict=approve sha=beef01")], mergeable: true });
+    expect(planReview(c, [ready])).toEqual([]);
+    expect(planReview(on, [{ ...ready, mergeable: false }])).toEqual([]);
+    const steps = planReview(on, [ready]);
+    expect(steps).toEqual([{ kind: "merge", pr: { repo: "acme/app", number: 1 } }]);
+    expect(formatPlan(on, steps)).toMatch(/^#1 merge \(squash\)/);
   });
 
   it("re-queues an approved or changes PR whose head moved past the reviewed commit", () => {

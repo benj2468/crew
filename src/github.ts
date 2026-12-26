@@ -11,9 +11,10 @@ import { homedir } from "node:os";
 import { createAppAuth } from "@octokit/auth-app";
 import { Octokit } from "@octokit/rest";
 import { installationsFor, loadAppCredentials, resolveAppDir, type AppCredentials } from "./appauth.js";
-import type { Config } from "./config.js";
+import type { Config, MergeMethod } from "./config.js";
+import { apiUrl, githubHost, tokenVars } from "./host.js";
 import type { ReviewPost } from "./markers.js";
-import { agentRoleOf, type PrSnapshot } from "./status.js";
+import { agentRoleOf, loopState, type PrSnapshot } from "./status.js";
 import { throttledFetch, type ThrottleOptions } from "./throttle.js";
 import { classifyPost, isTrustedLogin } from "./trust.js";
 import type { Board } from "./prompt.js";
@@ -36,6 +37,8 @@ export interface RawPull {
   /** `repo` is null when the head repository (a fork) has been deleted. */
   head: { ref: string; sha: string; repo: { full_name: string } | null };
   labels: { name?: string }[];
+  /** GitHub's own word on whether it can be merged now. Only a single-PR read has it. */
+  mergeable_state?: string;
 }
 
 /** A PR review or an issue comment, as the REST API returns it. */
@@ -133,20 +136,24 @@ export function toSnapshot(
     headSha: pull.head.sha,
     files: [...(extras.files ?? [])],
     lastWord,
+    // has_hooks is clean on a server with pre-receive hooks.
+    mergeable: pull.mergeable_state === "clean" || pull.mergeable_state === "has_hooks",
   };
 }
 
 /**
- * An Octokit authenticated as the operator: `GH_TOKEN` or `GITHUB_TOKEN` if
- * set, else whatever `gh auth token` prints. M2 replaces this with the
- * GitHub App's installation token.
+ * An Octokit authenticated as the operator: `GH_TOKEN` or `GITHUB_TOKEN`
+ * (`GH_ENTERPRISE_TOKEN` or `GITHUB_ENTERPRISE_TOKEN` for a server) if set, else
+ * whatever `gh auth token` prints. M2 replaces this with the GitHub App's
+ * installation token.
  */
 export function operatorOctokit(throttle: ThrottleOptions = {}): Octokit {
+  const [first, second] = tokenVars();
   const auth =
-    process.env.GH_TOKEN ||
-    process.env.GITHUB_TOKEN ||
+    process.env[first] ||
+    process.env[second] ||
     execFileSync("gh", ["auth", "token"], { encoding: "utf8" }).trim();
-  return new Octokit({ auth, request: { fetch: throttledFetch(throttle) } });
+  return new Octokit({ auth, baseUrl: apiUrl(), request: { fetch: throttledFetch(throttle) } });
 }
 
 /** A GitHub client per project repo, and who it acts as. */
@@ -172,6 +179,7 @@ export async function appAccess(config: Config, creds: AppCredentials, throttle:
   const asApp = new Octokit({
     authStrategy: createAppAuth,
     auth: { appId: creds.id, privateKey: creds.privateKey },
+    baseUrl: apiUrl(),
     log: quiet,
     request: { fetch: throttledFetch(throttle) },
   });
@@ -190,7 +198,7 @@ export async function appAccess(config: Config, creds: AppCredentials, throttle:
   if (!found.ok) {
     throw new Error(
       `App ${creds.slug} is not installed on ${found.missing.join(", ")}; add ${found.missing.length > 1 ? "them" : "it"} at ` +
-        `https://github.com/apps/${creds.slug}/installations/new`,
+        `${app.html_url}/installations/new`,
     );
   }
   const clients = new Map<number, Octokit>();
@@ -200,6 +208,7 @@ export async function appAccess(config: Config, creds: AppCredentials, throttle:
       new Octokit({
         authStrategy: createAppAuth,
         auth: { appId: creds.id, privateKey: creds.privateKey, installationId: id },
+        baseUrl: apiUrl(),
         request: { fetch: throttledFetch(throttle) },
       }),
     );
@@ -255,16 +264,20 @@ export async function fetchSnapshots(access: GitHubAccess, config: Config): Prom
 async function snapshotOf(octokit: Octokit, config: Config, repo: string, p: RawPull): Promise<PrSnapshot> {
   const [owner, name] = repo.split("/") as [string, string];
   const q = { owner, repo: name, per_page: 100 };
-  const [reviews, comments, events, reviewComments, files] = await Promise.all([
+  // A listed pull does not say whether it can be merged, so ask, but only for one crew might merge.
+  const ask = config.merge && p.mergeable_state === undefined && loopState(config, p.labels.flatMap((l) => l.name ?? [])) === "approved";
+  const [pull, reviews, comments, events, reviewComments, files] = await Promise.all([
+    ask ? octokit.rest.pulls.get({ owner, repo: name, pull_number: p.number }).then((r) => r.data) : p,
     octokit.paginate(octokit.rest.pulls.listReviews, { ...q, pull_number: p.number }),
     octokit.paginate(octokit.rest.issues.listComments, { ...q, issue_number: p.number }),
     octokit.paginate(octokit.rest.issues.listEventsForTimeline, { ...q, issue_number: p.number }),
     octokit.paginate(octokit.rest.pulls.listReviewComments, { ...q, pull_number: p.number }),
     octokit.paginate(octokit.rest.pulls.listFiles, { ...q, pull_number: p.number }),
   ]);
-  return toSnapshot(config, repo, p, reviews, comments, events as RawEvent[], {
+  return toSnapshot(config, repo, pull, reviews, comments, events as RawEvent[], {
     reviewComments,
-    files: files.map((f) => f.filename),
+    // A rename touches both paths, so moving a file out of a gate still trips it.
+    files: files.flatMap((f) => (f.previous_filename ? [f.previous_filename, f.filename] : [f.filename])),
   });
 }
 
@@ -341,6 +354,13 @@ export async function closePr(access: GitHubAccess, pr: { repo: string; number: 
   await octokit.rest.pulls.update({ owner, repo: name, pull_number: pr.number, state: "closed" });
 }
 
+/** Merge a PR if its head is still `sha`. Throws when GitHub refuses: the token may not, or the branch's rules say no. */
+export async function mergePr(access: GitHubAccess, pr: { repo: string; number: number }, sha: string, method: MergeMethod): Promise<void> {
+  const octokit = access.forRepo(pr.repo);
+  const [owner, name] = pr.repo.split("/") as [string, string];
+  await octokit.rest.pulls.merge({ owner, repo: name, pull_number: pr.number, sha, merge_method: method });
+}
+
 /** Post a comment on a PR or issue. */
 export async function postComment(access: GitHubAccess, pr: { repo: string; number: number }, body: string): Promise<void> {
   const octokit = access.forRepo(pr.repo);
@@ -351,9 +371,9 @@ export async function postComment(access: GitHubAccess, pr: { repo: string; numb
 /** A fresh installation token for `repo`, and when it expires. */
 export async function mintInstallationToken(creds: AppCredentials, repo: string): Promise<{ token: string; expiresAt: string }> {
   const [owner, name] = repo.split("/") as [string, string];
-  const asApp = new Octokit({ authStrategy: createAppAuth, auth: { appId: creds.id, privateKey: creds.privateKey } });
+  const asApp = new Octokit({ authStrategy: createAppAuth, auth: { appId: creds.id, privateKey: creds.privateKey }, baseUrl: apiUrl() });
   const { data: inst } = await asApp.rest.apps.getRepoInstallation({ owner, repo: name });
-  const auth = createAppAuth({ appId: creds.id, privateKey: creds.privateKey });
+  const auth = createAppAuth({ appId: creds.id, privateKey: creds.privateKey, request: asApp.request });
   const { token, expiresAt } = await auth({ type: "installation", installationId: inst.id });
   return { token, expiresAt };
 }
@@ -362,5 +382,5 @@ export async function mintInstallationToken(creds: AppCredentials, repo: string)
 export async function botIdentity(access: GitHubAccess, repo: string, slug: string): Promise<{ name: string; email: string }> {
   const login = `${slug}[bot]`;
   const { data } = await access.forRepo(repo).rest.users.getByUsername({ username: login });
-  return { name: login, email: `${data.id}+${login}@users.noreply.github.com` };
+  return { name: login, email: `${data.id}+${login}@users.noreply.${githubHost()}` };
 }

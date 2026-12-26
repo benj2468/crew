@@ -11,7 +11,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, createWriteStream, existsSync, mkdirSync, statfsSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { authors, promptFiles, type Config } from "./config.js";
+import { authors, promptFiles, type Config, type MergeMethod } from "./config.js";
 import {
   botIdentity,
   configAccess,
@@ -20,9 +20,11 @@ import {
   fetchSnapshot,
   fetchSnapshots,
   closePr,
+  mergePr,
   postComment,
   type GitHubAccess,
 } from "./github.js";
+import { githubHost } from "./host.js";
 import type { LoopPorts } from "./loop.js";
 import type { PrRef } from "./plan.js";
 import { pruneCaches } from "./prune.js";
@@ -135,7 +137,7 @@ export class Run implements LoopPorts {
       mkdirSync(ghConfigDir, { recursive: true });
       const gh = findOnPath("gh", process.env.PATH);
       if (!gh) throw new Error("gh is not on PATH; sessions need it to act as the App");
-      writeFileSync(join(binDir, "gh"), ghWrapperScript({ tokenCommand: opts.tokenCommand, gh, ghConfigDir }), { mode: 0o755 });
+      writeFileSync(join(binDir, "gh"), ghWrapperScript({ tokenCommand: opts.tokenCommand, gh, ghConfigDir, host: githubHost() }), { mode: 0o755 });
       run.#identity = { binDir, ghConfigDir, git: await botIdentity(run.#access, config.repos[0]!, config.github.app) };
     }
     if (config.env.buildJobs !== undefined) run.#identity.buildJobs = config.env.buildJobs;
@@ -179,6 +181,10 @@ export class Run implements LoopPorts {
 
   close(pr: PrRef) {
     return closePr(this.#access, pr);
+  }
+
+  merge(pr: PrRef, sha: string, method: MergeMethod) {
+    return mergePr(this.#access, pr, sha, method);
   }
 
   sleep(ms: number) {

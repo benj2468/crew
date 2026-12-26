@@ -16,6 +16,8 @@ class FakeGitHub implements LoopPorts {
   prs = new Map<number, PrSnapshot>();
   comments: { pr: number; body: string }[] = [];
   closed: number[] = [];
+  merged: string[] = [];
+  refuseMerge = false;
   tasks: Task[] = [];
   logs: string[] = [];
   sleeps = 0;
@@ -41,6 +43,7 @@ class FakeGitHub implements LoopPorts {
       headSha: "aaa001",
       files: ["server/a.rs"],
       lastWord: null,
+      mergeable: false,
       ...over,
     };
     this.prs.set(pr.number, pr);
@@ -86,6 +89,10 @@ class FakeGitHub implements LoopPorts {
   }
   async close(pr: PrRef) {
     this.closed.push(pr.number);
+  }
+  async merge(pr: PrRef, sha: string, method: string) {
+    if (this.refuseMerge) throw new Error("Resource not accessible by integration");
+    this.merged.push(`${pr.number} ${sha} ${method}`);
   }
   async session(task: Task) {
     this.tasks.push(task);
@@ -505,5 +512,66 @@ describe("runSweep", () => {
     const gh = new FakeGitHub([]).script(noop);
     await runSweep(c, gh);
     expect(gh.tasks).toEqual([{ mode: "sweep" }]);
+  });
+});
+
+describe("merging", () => {
+  const on = cfg({ ...doc, merge: "squash" });
+  const approved = {
+    labels: ["crew::backend", L.approved],
+    reviews: [{ submittedAt: "2026-11-01T00:00:00Z", body: "<!-- crew-review verdict=approve sha=aaa001 -->" }],
+    mergeable: true,
+  };
+
+  it("merges what the reviewer approved, at the approved commit, in the same pass", async () => {
+    const gh = new FakeGitHub([{ mergeable: true }]).script(approve());
+    await runReview(on, gh);
+    expect(gh.merged).toEqual(["1 aaa001 squash"]);
+  });
+
+  it("merges nothing unless the config says so", async () => {
+    const gh = new FakeGitHub([approved]);
+    await runReview(c, gh);
+    expect(gh.merged).toEqual([]);
+  });
+
+  it("waits while GitHub is not ready, a human is unanswered, or a human has it", async () => {
+    const gh = new FakeGitHub([
+      { ...approved, number: 1, mergeable: false },
+      { ...approved, number: 2, lastWord: { at: "2026-11-02T00:00:00Z", trust: "human" } },
+      { ...approved, number: 3, labels: [...approved.labels, L.needsHuman] },
+      { ...approved, number: 4, draft: true },
+    ]);
+    await runReview(on, gh);
+    expect(gh.merged).toEqual([]);
+  });
+
+  it("reviews a commit pushed after the approval rather than merging it", async () => {
+    const gh = new FakeGitHub([{ ...approved, headSha: "bbb002" }]).script(changes(), () => null);
+    await runReview(on, gh);
+    expect(gh.merged).toEqual([]);
+  });
+
+  it("hands a gated PR, or one that changes the team's rules, to a human, and merges it once handed back", async () => {
+    for (const file of ["server/auth/k.rs", ".crew/crew.yaml", "agents/backend.md", ".claude/settings.json"]) {
+      const gh = new FakeGitHub([{ ...approved, files: [file] }]);
+      await runReview(on, gh);
+      expect(gh.merged).toEqual([]);
+      expect(gh.labelsOf(1)).toContain(L.needsHuman);
+
+      const pr = gh.prs.get(1)!;
+      pr.labels = approved.labels;
+      pr.handbackAt = "2026-11-03T00:00:00Z";
+      await runReview(on, gh);
+      expect(gh.merged).toEqual(["1 aaa001 squash"]);
+    }
+  });
+
+  it("leaves the PR approved when GitHub refuses, trying once a pass", async () => {
+    const gh = new FakeGitHub([approved]);
+    gh.refuseMerge = true;
+    await runReview(on, gh);
+    expect(gh.labelsOf(1)).toEqual(["crew::approved", "crew::backend"]);
+    expect(gh.logs).toEqual(["#1 approved but not merged: Resource not accessible by integration"]);
   });
 });

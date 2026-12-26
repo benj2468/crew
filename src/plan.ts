@@ -46,6 +46,8 @@ export type PlanStep =
     }
   /** Run a PR's author on the reviewer's requested changes. */
   | { kind: "respond"; pr: PrRef; author: string }
+  /** Merge an approved PR (`merge:` in the config). */
+  | { kind: "merge"; pr: PrRef }
   /** Run an author role in work mode. `atLimit`: it may only answer the human, not start anything. */
   | { kind: "work"; role: string; open: number; atLimit: boolean }
   /** Skip an author's work run: at its WIP limit with nothing of the human's to answer. */
@@ -91,6 +93,23 @@ export function lastMarker(config: Config, snap: PrSnapshot) {
 }
 
 /**
+ * Whether crew may merge `snap`: `merge:` is on, the reviewer approved this
+ * very commit, no human is waiting for an answer, and GitHub says it can go in.
+ */
+export function mergeReady(config: Config, snap: PrSnapshot): boolean {
+  const m = lastMarker(config, snap);
+  return (
+    config.merge !== undefined &&
+    snap.mergeable &&
+    !snap.draft &&
+    loopState(config, snap.labels) === "approved" &&
+    m?.verdict === "approve" &&
+    m.sha === snap.headSha &&
+    snap.lastWord?.trust !== "human"
+  );
+}
+
+/**
  * One review pass over every agent PR that is not a draft. A draft is still
  * being written: it is not adopted, reviewed or handed back until it is marked
  * ready, and then it goes on from whatever state its labels say.
@@ -100,7 +119,8 @@ export function lastMarker(config: Config, snap: PrSnapshot) {
  *    changes PR whose head is not the last reviewed sha → needs-review.
  * 3. **Advance** each PR one session, bug fixes (`fix…` titles) first:
  *    needs-review → a review, or escalation past the round cap; changes → the
- *    author responds. Approved and needs-human PRs wait. A review is preceded
+ *    author responds; approved → a merge, if {@link mergeReady}. Other approved
+ *    PRs, and needs-human ones, wait. A review is preceded
  *    by a peer review for each role the PR is owed one by (see `peers.ts`).
  */
 export function planReview(config: Config, snaps: readonly PrSnapshot[]): PlanStep[] {
@@ -154,6 +174,8 @@ export function planReview(config: Config, snaps: readonly PrSnapshot[]): PlanSt
       });
     } else if (p.state === "changes") {
       steps.push({ kind: "respond", pr: p.ref, author: p.role });
+    } else if (p.state === "approved" && mergeReady(config, p.snap)) {
+      steps.push({ kind: "merge", pr: p.ref });
     }
   }
   return steps;
@@ -259,6 +281,8 @@ export function formatPlan(config: Config, steps: readonly PlanStep[]): string {
         }
         case "respond":
           return `${ref(s.pr)} respond by ${title(s.author)}`;
+        case "merge":
+          return `${ref(s.pr)} merge (${config.merge}), or hand to a human if it needs one`;
         case "work":
           return `work by ${title(s.role)}: ${s.open}/${wipPerRole} open${s.atLimit ? ", at the limit: may only answer the human" : ""}`;
         case "idle":
