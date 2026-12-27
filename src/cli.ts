@@ -25,15 +25,17 @@ import { cmdAppToken, cmdPoke, cmdRun, defaultRef, defaultStateDir, runConfig } 
 import { authorNames } from "./runner.js";
 import { parseConfig, type Config, type RepoPath } from "./config.js";
 import { permissionProblems } from "./appauth.js";
-import { approverAccess, configAccess, fetchSnapshots, operatorOctokit, type GitHubAccess } from "./github.js";
+import { approverAccess, configAccess, fetchSnapshots, operatorAccess, operatorOctokit, type GitHubAccess } from "./github.js";
 import { apiUrl } from "./host.js";
 import { feedbackDue, formatPlan, planReview, planWork } from "./plan.js";
+import { setupProject } from "./setup.js";
 import { computeStatus, formatStatus } from "./status.js";
 
 const USAGE = `usage: crew <command> [options]
 
 commands:
   check    validate crew.yaml against the project's files
+  setup    create the labels and each role's log issue on GitHub, as your gh login; only what is missing
   status   list open agent PRs with their loop state
   dry-run review | work <role> | poke
            what that pass would do next; reads GitHub, changes nothing
@@ -448,6 +450,9 @@ async function main(argv: string[]): Promise<number> {
   switch (cmd) {
     case "check":
       return cmdCheck(root, config, values.checkout);
+    case "setup":
+      await setupProject(await operatorAccess(), config, console.log);
+      return 0;
     case "status":
       return cmdStatus(config);
     case "dry-run":

@@ -223,10 +223,11 @@ Each role, the reviewer included, needs an open issue labelled `crew::log` and
 titled `Agent log: <the role's title>`. **crew starts no run while any role
 lacks one**, so do this before you merge a new role, too. Run it from the
 branch that has `.crew/`, with `gh` logged in as one of the `humans`: crew
-ignores a log issue opened by anyone else but them or the App.
+ignores a log issue opened by anyone else but them or the App. It reads the
+roles and label names from `crew.yaml` and creates only what is missing.
 
 ```bash
-.crew/setup.sh acme/myproject engineer=engineer reviewer=reviewer   # <role>=<title>
+crew setup --root .
 ```
 
 ### 5. Check it, then merge it

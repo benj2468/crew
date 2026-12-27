@@ -138,7 +138,7 @@ export class Run implements LoopPorts {
     const board = await fetchBoard(run.#access, config);
     const missing = Object.keys(config.roles).filter((r) => board.logIssues[r] === undefined);
     if (missing.length) {
-      throw new Error(`no open log issue for ${missing.map((r) => config.roles[r]!.title ?? r).join(", ")} (an issue labelled ${config.labels.log}, titled "Agent log: <title>")`);
+      throw new Error(`no open log issue for ${missing.map((r) => config.roles[r]!.title ?? r).join(", ")} (an issue labelled ${config.labels.log}, titled "Agent log: <title>"); create it with \`crew setup\``);
     }
     run.log(`agents from ${ref} (${run.#baseSha}), as ${run.#access.login}, logs in ${run.runDir}`);
     return run;
