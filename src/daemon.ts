@@ -19,6 +19,7 @@ import { defaultRef, poke, runConfig, selfArgv } from "./commands.js";
 import type { Config } from "./config.js";
 import { configAccess, type GitHubAccess } from "./github.js";
 import { githubUrl } from "./host.js";
+import { cacheDirs, freeGbAt, removeUnderLock } from "./prune.js";
 import { gitEnv } from "./runtime.js";
 import { describeSchedule, dueKeys, jobEnv, jobFor, transientUnitArgv, type FiredAt, type ServiceConfig, type ServiceProject } from "./service.js";
 
@@ -106,8 +107,15 @@ class Project {
    * cannot stop a team that is running.
    */
   reload(fetch: boolean): void {
+    if (fetch) {
+      try {
+        git(["-C", this.p.checkout, "fetch", "-q", "origin"]);
+      } catch (e) {
+        // Still read what is there: on a full disk the config says what to prune.
+        this.log((e as Error).message);
+      }
+    }
     try {
-      if (fetch) git(["-C", this.p.checkout, "fetch", "-q", "origin"]);
       const ref = this.p.ref ?? defaultRef(this.p.checkout);
       const { config, source } = runConfig(this.p.checkout, ref, this.p.config && join(this.p.checkout, this.p.config));
       if (this.config && JSON.stringify(config) !== JSON.stringify(this.config)) this.log(`config changed at ${source}`);
@@ -119,7 +127,27 @@ class Project {
     }
   }
 
+  /**
+   * Clear the build caches when space is short and no run holds the lock. A
+   * run does this too, but on a full disk the service cannot start one: its
+   * own writes fail first.
+   */
+  prune(): void {
+    const prune = this.config?.env.prune;
+    if (!prune || !existsSync(this.p.stateDir)) return;
+    const freeGb = freeGbAt(this.p.stateDir);
+    if (freeGb >= prune.belowGb) return;
+    const dirs = cacheDirs(this.config!, this.p.worktrees, join(this.p.stateDir, "shared"));
+    if (!dirs.length || !removeUnderLock(join(this.p.stateDir, "lock"), dirs)) return;
+    this.log(`only ${freeGb.toFixed(1)}G free (< ${prune.belowGb}G): cleared ${dirs.length} build cache(s), now ${freeGbAt(this.p.stateDir).toFixed(1)}G`);
+  }
+
   async tick(now: Date, fetchMs: number, launcher: Launcher): Promise<void> {
+    try {
+      this.prune();
+    } catch (e) {
+      this.log((e as Error).message);
+    }
     if (now.getTime() - this.#fetchedAt >= fetchMs) {
       this.#fetchedAt = now.getTime();
       try {

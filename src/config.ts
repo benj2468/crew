@@ -190,10 +190,10 @@ export const ConfigSchema = z.object({
       minFreeGb: z.number().positive().optional(),
       /**
        * Build caches to clear from every role's worktree when free space is
-       * below `belowGb`, before a run gives up for lack of disk. `dirs` are
-       * worktree-relative globs, `*` matching within one path segment
-       * (wayfinder: `target/*\/incremental`). Pick caches that cost one slower
-       * build to lose, never compiled dependencies.
+       * below `belowGb`: before each session, and by the service between
+       * runs. `dirs` are worktree-relative globs, `*` matching within one path
+       * segment (wayfinder: `target/*\/incremental`). Pick caches that cost one
+       * slower build to lose, never compiled dependencies.
        */
       prune: z.object({ belowGb: z.number().positive(), dirs: z.array(z.string().min(1)).min(1) }).optional(),
       /**

@@ -1,8 +1,10 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { expandDirGlob, pruneCaches } from "../src/prune.js";
+import { expandDirGlob, pruneCaches, removeUnderLock } from "../src/prune.js";
 import { baseDoc, cfg } from "./fixtures.js";
 
 function tree(paths: string[]): string {
@@ -61,5 +63,21 @@ describe("pruneCaches", () => {
     expect(pruneCaches(cfg(), join(root, "wt-{role}"))).toEqual([]);
     expect(existsSync(join(root, "wt-backend/target/debug/incremental"))).toBe(true);
     expect(pruneCaches(c, join(root, "nowhere-{role}"))).toEqual([]);
+  });
+});
+
+describe("removeUnderLock", () => {
+  it("leaves the dirs while a run holds the lock, and removes them once it is free", async () => {
+    const root = tree(["target/debug", "src"]);
+    const lock = join(root, "lock");
+    const holder = spawn("flock", [lock, "sh", "-c", "echo held; read _"], { stdio: ["pipe", "pipe", "inherit"] });
+    await once(holder.stdout, "data");
+    expect(removeUnderLock(lock, [join(root, "target/debug")])).toBe(false);
+    expect(existsSync(join(root, "target/debug/f"))).toBe(true);
+    holder.stdin.end("\n");
+    await once(holder, "exit");
+    expect(removeUnderLock(lock, [join(root, "target/debug")])).toBe(true);
+    expect(existsSync(join(root, "target/debug"))).toBe(false);
+    expect(existsSync(join(root, "src/f"))).toBe(true);
   });
 });

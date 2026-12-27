@@ -4,10 +4,13 @@
  * Each role keeps a persistent worktree so its build output survives between
  * runs, and some of that output (Rust's incremental caches, say) only ever
  * grows. wayfinder lost 17 GB to them across three worktrees in two days,
- * until every run died at the free-disk check. A run clears the caches named
- * in `env.prune.dirs`, under the lock, so no session is building meanwhile.
+ * until every run died at the free-disk check. The caches named in
+ * `env.prune.dirs` go when space is short: before each session of a run, which
+ * holds the lock, and on the service's tick, which takes it, so no session is
+ * building meanwhile.
  */
-import { readdirSync, rmSync, statSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { readdirSync, rmSync, statfsSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import picomatch from "picomatch";
 import type { Config } from "./config.js";
@@ -39,16 +42,22 @@ export function expandDirGlob(root: string, pattern: string): string[] {
   return current.sort();
 }
 
+/** Space an unprivileged user can still write on `path`'s filesystem, in GB. */
+export function freeGbAt(path: string): number {
+  const { bavail, bsize } = statfsSync(path);
+  return (bavail * bsize) / 2 ** 30;
+}
+
 /**
- * Remove `env.prune.dirs` from each role's worktree (`worktrees` with
- * `{role}` substituted) that exists, and from `sharedRoot` (the dirs the
- * worktrees share through symlinks, which globbing a worktree does not
- * follow). Returns what was removed; nothing when the config names no caches.
+ * The `env.prune.dirs` that exist in each role's worktree (`worktrees` with
+ * `{role}` substituted) and in `sharedRoot` (the dirs the worktrees share
+ * through symlinks, which globbing a worktree does not follow). None when the
+ * config names no caches.
  */
-export function pruneCaches(config: Config, worktrees: string, sharedRoot?: string): string[] {
+export function cacheDirs(config: Config, worktrees: string, sharedRoot?: string): string[] {
   const prune = config.env.prune;
   if (!prune) return [];
-  const removed: string[] = [];
+  const found: string[] = [];
   const roots = Object.keys(config.roles).map((role) => worktrees.replaceAll("{role}", role));
   if (sharedRoot) roots.push(sharedRoot);
   for (const wt of roots) {
@@ -58,11 +67,30 @@ export function pruneCaches(config: Config, worktrees: string, sharedRoot?: stri
       continue;
     }
     for (const pattern of prune.dirs) {
-      for (const dir of expandDirGlob(wt, pattern)) {
-        rmSync(dir, { recursive: true, force: true });
-        removed.push(dir);
-      }
+      found.push(...expandDirGlob(wt, pattern));
     }
   }
-  return removed;
+  return found;
+}
+
+/** Remove the {@link cacheDirs}, and return them. The caller holds the lock. */
+export function pruneCaches(config: Config, worktrees: string, sharedRoot?: string): string[] {
+  const dirs = cacheDirs(config, worktrees, sharedRoot);
+  for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+  return dirs;
+}
+
+/**
+ * Remove `dirs` holding the lock at `lock`, unless a run has it. Needs no free
+ * space, so it works on a full disk, where no run gets far enough to prune.
+ *
+ * @returns whether they were removed; false when a run holds the lock.
+ * @throws when flock or rm fails.
+ */
+export function removeUnderLock(lock: string, dirs: readonly string[]): boolean {
+  const busy = 75;
+  const r = spawnSync("flock", ["-n", "-E", String(busy), lock, "rm", "-rf", "--", ...dirs], { encoding: "utf8" });
+  if (r.status === busy) return false;
+  if (r.status !== 0) throw new Error(`clearing build caches: ${(r.stderr || r.error?.message || `exit ${r.status}`).trim()}`);
+  return true;
 }

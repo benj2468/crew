@@ -8,7 +8,7 @@
  * `<state>/runs/<date>/<HHMMSS>-<cmd>/` in the layout the dashboard reads.
  */
 import { execFileSync } from "node:child_process";
-import { appendFileSync, createWriteStream, existsSync, mkdirSync, statfsSync, writeFileSync } from "node:fs";
+import { appendFileSync, createWriteStream, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { authors, promptFiles, type Config, type MergeMethod } from "./config.js";
@@ -27,7 +27,7 @@ import {
 import { githubHost } from "./host.js";
 import type { LoopPorts } from "./loop.js";
 import type { PrRef } from "./plan.js";
-import { pruneCaches } from "./prune.js";
+import { freeGbAt, pruneCaches } from "./prune.js";
 import { linkShared } from "./shared.js";
 import { contextBlock, parseResult, sessionSystemPrompt, taskMessage } from "./prompt.js";
 import { endLine, findOnPath, ghWrapperScript, gitEnv, loopLogLine, runDirFor, sessionEnv, sessionStem, startLine, type SessionIdentity } from "./runtime.js";
@@ -101,22 +101,7 @@ export class Run implements LoopPorts {
     git(root, "fetch", "-q", "origin");
     run.#baseSha = git(root, "rev-parse", `${ref}^{commit}`).trim();
 
-    const wtParent = dirname(opts.worktrees.replaceAll("{role}", "x"));
-    mkdirSync(wtParent, { recursive: true });
-    const free = () => {
-      const { bavail, bsize } = statfsSync(wtParent);
-      return (bavail * bsize) / 2 ** 30;
-    };
-    let freeGb = free();
-    const prune = config.env.prune;
-    if (prune && freeGb < prune.belowGb) {
-      // Under the lock: no session is building while the caches go.
-      const removed = pruneCaches(config, opts.worktrees, join(stateDir, "shared"));
-      freeGb = free();
-      run.log(`only had < ${prune.belowGb}G free: cleared ${removed.length} build cache(s), now ${freeGb.toFixed(1)}G`);
-    }
-    const minFree = config.env.minFreeGb ?? 6;
-    if (freeGb < minFree) throw new Error(`only ${freeGb.toFixed(1)}G free under ${wtParent} (< ${minFree}G); free space first`);
+    run.#ensureDisk();
 
     try {
       execFileSync("systemd-run", ["--user", "--scope", "--quiet", "true"], { stdio: "ignore" });
@@ -191,6 +176,27 @@ export class Run implements LoopPorts {
     return new Promise<void>((r) => setTimeout(r, ms));
   }
 
+  /**
+   * Clear the build caches when free space is below `env.prune.belowGb`. Called
+   * only between sessions, under the run's lock, so nothing is building.
+   *
+   * @throws when less than `env.minFreeGb` is free even so.
+   */
+  #ensureDisk(): void {
+    const { config, stateDir, worktrees } = this.opts;
+    const wtParent = dirname(worktrees.replaceAll("{role}", "x"));
+    mkdirSync(wtParent, { recursive: true });
+    let freeGb = freeGbAt(wtParent);
+    const prune = config.env.prune;
+    if (prune && freeGb < prune.belowGb) {
+      const removed = pruneCaches(config, worktrees, join(stateDir, "shared"));
+      freeGb = freeGbAt(wtParent);
+      this.log(`only had < ${prune.belowGb}G free: cleared ${removed.length} build cache(s), now ${freeGb.toFixed(1)}G`);
+    }
+    const minFree = config.env.minFreeGb ?? 6;
+    if (freeGb < minFree) throw new Error(`only ${freeGb.toFixed(1)}G free under ${wtParent} (< ${minFree}G); free space first`);
+  }
+
   /** Reset a role's worktree to the base, keeping untracked-ignored caches (target/, .venv). */
   #worktree(role: string): string {
     const wt = this.opts.worktrees.replaceAll("{role}", role);
@@ -217,6 +223,8 @@ export class Run implements LoopPorts {
           : task.author;
     const r = config.roles[role]!;
     const title = r.title ?? role;
+    // Again before each session: a review run can last hours and fill the disk itself.
+    this.#ensureDisk();
     const wt = this.#worktree(role);
 
     const board = await fetchBoard(this.#access, config);
