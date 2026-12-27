@@ -17,7 +17,7 @@ import { GitHubPrClient } from "./dashboard/prclient.js";
 import { GitRef } from "./dashboard/project.js";
 import { WayfinderRunSource } from "./dashboard/runs.js";
 import { createDashboard, createMultiDashboard, listen, parseListen, type DashboardOptions, type NamedProject } from "./dashboard/server.js";
-import { appManifest, defaultAppName, manifestFormHtml, manifestPostUrl, saveAppCredentials, type AppConversion, type AppOwner } from "./app.js";
+import { APPROVER_PERMISSIONS, appManifest, defaultAppName, manifestFormHtml, manifestPostUrl, saveAppCredentials, type AppConversion, type AppOwner } from "./app.js";
 import { checkProject } from "./check.js";
 import { planService, runService } from "./daemon.js";
 import { parseServiceConfig } from "./service.js";
@@ -25,7 +25,7 @@ import { cmdAppToken, cmdPoke, cmdRun, defaultRef, defaultStateDir, runConfig } 
 import { authorNames } from "./runner.js";
 import { parseConfig, type Config, type RepoPath } from "./config.js";
 import { permissionProblems } from "./appauth.js";
-import { configAccess, fetchSnapshots, operatorOctokit, type GitHubAccess } from "./github.js";
+import { approverAccess, configAccess, fetchSnapshots, operatorOctokit, type GitHubAccess } from "./github.js";
 import { apiUrl } from "./host.js";
 import { feedbackDue, formatPlan, planReview, planWork } from "./plan.js";
 import { computeStatus, formatStatus } from "./status.js";
@@ -44,10 +44,11 @@ commands:
            start <prefix><role>.service for each role a human is waiting on
   app token --slug <s> --repo <owner/name>
            print an App installation token (cached); what sessions' gh calls
-  app create [--name <n>] [--org <o>] [--port 3999] [--dir <d>]
-           create crew's GitHub App (manifest flow); saves its key under --dir
+  app create [--approver] [--name <n>] [--org <o>] [--port 3999] [--dir <d>]
+           create crew's GitHub App (manifest flow); saves its key under --dir.
+           --approver: the second, opt-in App that approves PRs (github.approver)
   app check
-           the config's App is installed on every repo, with exactly crew's permissions
+           the config's Apps are installed on every repo, with exactly crew's permissions
   serve [--port 4177 | --listen <host:port>] [--ref <ref>] [--runs <dir>] [--runs-layout wayfinder] [--open-prs]
            the dashboard, on 127.0.0.1 unless --listen says otherwise (design 02); reads config
            at the default branch. It has no login: listen elsewhere only on a network you trust.
@@ -131,6 +132,11 @@ async function cmdAppCheck(config: Config): Promise<number> {
   if (!config.agentLogins.includes(gh.login)) {
     problems.push({ level: "warning", message: `agentLogins does not list ${gh.login}, so the App's review markers will be ignored` });
   }
+  if (config.github.approver) {
+    const approver = await approverAccess(config);
+    const found = permissionProblems(approver.app!.permissions, APPROVER_PERMISSIONS);
+    problems.push(...found.map((p) => ({ ...p, message: `${approver.login}: ${p.message}` })));
+  }
   for (const p of problems) console.log(`${p.level}: ${p.message}`);
   const errors = problems.filter((p) => p.level === "error").length;
   console.log(errors ? `${errors} error(s)` : `ok: ${gh.login} is installed on ${config.repos.join(", ")} with crew's permissions`);
@@ -173,15 +179,16 @@ async function cmdDryRun(config: Config, args: string[]): Promise<number> {
  * receives GitHub's redirect, checks its state, exchanges the code and saves
  * the credentials. The code is single-use and the server stops after it.
  */
-async function cmdAppCreate(opts: { name?: string; org?: string; port: string; dir: string }): Promise<number> {
+async function cmdAppCreate(opts: { name?: string; org?: string; port: string; dir: string; approver?: boolean }): Promise<number> {
   const port = Number(opts.port);
   const owner: AppOwner = opts.org ? { kind: "org", login: opts.org } : { kind: "user" };
   const name =
     opts.name ??
-    defaultAppName(owner, owner.kind === "org" ? "" : (await operatorOctokit().rest.users.getAuthenticated()).data.login);
+    defaultAppName(owner, owner.kind === "org" ? "" : (await operatorOctokit().rest.users.getAuthenticated()).data.login) +
+      (opts.approver ? "-approver" : "");
   const state = randomBytes(16).toString("hex");
   const base = `http://localhost:${port}`;
-  const manifest = appManifest({ name, url: "https://github.com/benj2468/crew", redirectUrl: `${base}/callback` });
+  const manifest = appManifest({ name, url: "https://github.com/benj2468/crew", redirectUrl: `${base}/callback`, ...(opts.approver && { approver: true }) });
   const form = manifestFormHtml(manifest, manifestPostUrl(owner, state));
 
   return new Promise((done) => {
@@ -367,6 +374,7 @@ async function main(argv: string[]): Promise<number> {
       checkout: { type: "string", multiple: true, default: [] },
       name: { type: "string" },
       org: { type: "string" },
+      approver: { type: "boolean" },
       port: { type: "string" },
       dir: { type: "string", default: join(homedir(), ".config", "crew", "apps") },
       ref: { type: "string" },

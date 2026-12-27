@@ -94,6 +94,11 @@ class FakeGitHub implements LoopPorts {
     if (this.refuseMerge) throw new Error("Resource not accessible by integration");
     this.merged.push(`${pr.number} ${sha} ${method}`);
   }
+  approved: string[] = [];
+  async approve(pr: PrRef, sha: string) {
+    this.approved.push(`${pr.number} ${sha}`);
+    this.prs.get(pr.number)!.approverDone = true;
+  }
   async session(task: Task) {
     this.tasks.push(task);
     const next = this.#script.shift();
@@ -607,5 +612,34 @@ describe("runWork's WIP limit", () => {
     const gh = new FakeGitHub([1, 2, 3].map((number) => ({ number, author: "alice" }))).script(noop);
     await runWork(c, gh, "backend");
     expect(gh.tasks).toEqual([{ mode: "work", role: "backend", open: 0 }]);
+  });
+});
+
+describe("github.approver", () => {
+  const on = cfg({ ...doc, github: { app: "crew-bot", approver: "crew-ok" } });
+
+  it("approves the head once the reviewer has, once", async () => {
+    const gh = new FakeGitHub([{}]).script(approve());
+    await runReview(on, gh);
+    await runReview(on, gh);
+    expect(gh.approved).toEqual(["1 aaa001"]);
+  });
+
+  it("leaves a PR that changes the team's rules to a human, until they hand it back", async () => {
+    const gh = new FakeGitHub([{ files: [".crew/crew.yaml"] }]).script(approve());
+    await runReview(on, gh);
+    expect(gh.approved).toEqual([]);
+    expect(gh.labelsOf(1)).toContain(L.needsHuman);
+    const pr = gh.prs.get(1)!;
+    pr.labels = pr.labels.filter((l) => l !== L.needsHuman);
+    pr.handbackAt = gh.now();
+    await runReview(on, gh);
+    expect(gh.approved).toEqual(["1 aaa001"]);
+  });
+
+  it("is off unless named", async () => {
+    const gh = new FakeGitHub([{}]).script(approve());
+    await runReview(c, gh);
+    expect(gh.approved).toEqual([]);
   });
 });

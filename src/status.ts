@@ -37,6 +37,8 @@ export interface PrSnapshot {
   lastWord: { at: string; trust: "human" | "team" } | null;
   /** GitHub would merge it now, checks green. False when not asked or not yet known. */
   mergeable: boolean;
+  /** `github.approver` has reviewed this head: approved it, or had that approval dismissed. */
+  approverDone?: boolean;
 }
 
 /**

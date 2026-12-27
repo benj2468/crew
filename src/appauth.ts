@@ -85,8 +85,10 @@ export async function installationsFor(
  * `administration`, or write where read was enough) breaks guardrail layer 1,
  * and a missing one means crew cannot do its job.
  */
-export function permissionProblems(actual: Readonly<Record<string, string>>): Problem[] {
-  const want: Readonly<Record<string, string>> = APP_PERMISSIONS;
+export function permissionProblems(
+  actual: Readonly<Record<string, string>>,
+  want: Readonly<Record<string, string>> = APP_PERMISSIONS,
+): Problem[] {
   const problems: Problem[] = [];
   for (const [perm, level] of Object.entries(actual)) {
     if (!(perm in want)) {

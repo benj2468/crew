@@ -17,7 +17,7 @@ import { roleLabelFor, type Config, type MergeMethod } from "./config.js";
 import { Gates, ownRules } from "./gates.js";
 import { cycleCounts, parseMarker, type Marker } from "./markers.js";
 import { hasPeerReview, peerRequests } from "./peers.js";
-import { fixFirst, lastMarker, mergeReady, planReview, type PrRef } from "./plan.js";
+import { approvalDue, fixFirst, lastMarker, mergeReady, planReview, type PrRef } from "./plan.js";
 import { inLoop, loopState, openedByCrew, roleOfBranch, type LoopState, type PrSnapshot } from "./status.js";
 import type { RunResult, Task } from "./task.js";
 
@@ -35,6 +35,8 @@ export interface LoopPorts {
   close(pr: PrRef): Promise<void>;
   /** Merge a PR if its head is still `sha`. Rejects when GitHub refuses. */
   merge(pr: PrRef, sha: string, method: MergeMethod): Promise<void>;
+  /** Approve `sha` as the approver App. Called only with `github.approver` set. */
+  approve(pr: PrRef, sha: string, body: string): Promise<void>;
   /** Run one agent session to completion. Null when it gave no readable result (or failed). */
   session(task: Task): Promise<RunResult | null>;
   /** Wait, so GitHub's reads can catch up with a session's writes. */
@@ -187,12 +189,34 @@ class Pass {
       const hit = files.filter((f) => this.gates.gatesFor(f).includes(g.name)).map((f) => f.path);
       if (hit.length) reasons.push(`it touches ${g.name} (${hit.join(", ")})`);
     }
-    if (this.config.merge) {
+    // Either way no human need look again, so the team's own rules wait for one.
+    if (this.config.merge || this.config.github.approver) {
       const rules = ownRules(this.config, files);
       if (rules.length) reasons.push(`it changes the team's own rules (${rules.join(", ")})`);
       if (files.length >= MAX_LISTED_FILES) reasons.push("it changes more files than GitHub lists, so the gates cannot be checked");
     }
     return reasons.join("; ");
+  }
+
+  /** Why `snap` still needs a human, unless one has handed it back since the approval: that is their sign-off. */
+  unsigned(role: string | null, snap: PrSnapshot): string {
+    const signedOff = cycleCounts(snap.reviews, snap.handbackAt, this.config.markerTags).rounds === 0;
+    return signedOff ? "" : this.gateReason(role, snap, lastMarker(this.config, snap)!);
+  }
+
+  /** Give the approver App's review to an approved PR that needs no human. A refusal is retried on a later pass. */
+  async approve(pr: PrRef, role: string | null): Promise<void> {
+    if (!this.config.github.approver) return;
+    const snap = await this.ports.snapshot(pr);
+    if (!approvalDue(this.config, snap)) return;
+    const why = this.unsigned(role, snap);
+    if (why) return this.flagHuman(pr, why);
+    try {
+      await this.ports.approve(pr, snap.headSha, `${this.config.agentSignature} Approving: the ${this.reviewer} approved ${snap.headSha}.`);
+      this.ports.log(`#${pr.number} approved by ${this.config.github.approver}`);
+    } catch (e) {
+      this.ports.log(`#${pr.number}: the approver could not approve: ${(e as Error).message}`);
+    }
   }
 
   /**
@@ -204,8 +228,7 @@ class Pass {
     if (!this.config.merge) return;
     const snap = await this.ports.snapshot(pr);
     if (!mergeReady(this.config, snap)) return;
-    const signedOff = cycleCounts(snap.reviews, snap.handbackAt, this.config.markerTags).rounds === 0;
-    const why = signedOff ? "" : this.gateReason(role, snap, lastMarker(this.config, snap)!);
+    const why = this.unsigned(role, snap);
     if (why) return this.flagHuman(pr, why);
     this.#state.set(key(pr), "untracked"); // one try a pass
     try {
@@ -307,7 +330,11 @@ class Pass {
       await this.setState(pr, L.needsReview);
       return true;
     }
-    if (state === "approved") await this.merge(pr, role);
+    if (state === "approved") {
+      await this.approve(pr, role);
+      // Not if approving just handed it to a human.
+      if (this.state(pr) === "approved") await this.merge(pr, role);
+    }
     if (state !== "needs-review") return false;
 
     const read = await this.ports.snapshot(pr);

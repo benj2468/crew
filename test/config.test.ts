@@ -195,3 +195,16 @@ describe("examples/starter", () => {
     expect(Object.keys(c.schedule)).toEqual(["engineer", "poke", "sweep"]);
   });
 });
+
+describe("github.approver", () => {
+  const errors = (github: object) => {
+    const r = parseConfig(JSON.stringify({ ...baseDoc(), github }));
+    return r.ok ? [] : r.errors;
+  };
+
+  it("needs a second App beside github.app", () => {
+    expect(errors({ app: "a", approver: "b" })).toEqual([]);
+    expect(errors({ approver: "b" })).toHaveLength(1);
+    expect(errors({ app: "a", approver: "a" })).toHaveLength(1);
+  });
+});

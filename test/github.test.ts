@@ -40,6 +40,7 @@ describe("toSnapshot", () => {
       files: [],
       lastWord: null,
       mergeable: false,
+      approverDone: false,
     });
   });
 

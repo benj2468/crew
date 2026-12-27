@@ -108,7 +108,16 @@ export const ConfigSchema = z.object({
    * How crew talks to GitHub. With `app`, as that GitHub App (its slug, e.g.
    * `crew-benj2468`); without it, as the operator's own `gh` login.
    */
-  github: z.object({ app: z.string().regex(/^[a-z0-9-]+$/, "an App slug").optional() }).default({}),
+  github: z
+    .object({
+      app: z.string().regex(/^[a-z0-9-]+$/, "an App slug").optional(),
+      /**
+       * Opt-in: a second App that submits an approving GitHub review once the
+       * reviewer has approved a PR's head and nothing sends it to a human.
+       */
+      approver: z.string().regex(/^[a-z0-9-]+$/, "an App slug").optional(),
+    })
+    .default({}),
   backend: z.object({ kind: z.enum(BACKEND_KINDS).default("claude-login") }).default({ kind: "claude-login" }),
   review: z.object({ style: z.enum(REVIEW_STYLES).default("comments") }).default({ style: "comments" }),
   /**
@@ -240,6 +249,13 @@ function crossReferenceErrors(config: Config): string[] {
   const roles = Object.entries(config.roles);
   if (!roles.some(([, r]) => r.kind === "reviewer")) {
     errors.push("roles: at least one reviewer role is required");
+  }
+  const { app, approver } = config.github;
+  if (approver && (!app || approver === app)) {
+    errors.push("github.approver: needs github.app, and must be a different App: GitHub refuses an author's own approval");
+  }
+  if (approver && [...config.agentLogins, ...config.humans].includes(`${approver}[bot]`)) {
+    errors.push("github.approver: keep its bot login out of agentLogins and humans");
   }
   const authorNames = new Set(roles.filter(([, r]) => r.kind === "author").map(([n]) => n));
   for (const [key, expr] of Object.entries(config.schedule)) {

@@ -47,6 +47,10 @@ export interface RawPost {
   body?: string | null;
   /** Set on reviews. */
   submitted_at?: string | null;
+  /** Set on reviews: `APPROVED`, `DISMISSED`, … */
+  state?: string;
+  /** Set on reviews: the head it was submitted on. */
+  commit_id?: string | null;
   /** Set on issue comments. */
   created_at?: string;
 }
@@ -138,6 +142,13 @@ export function toSnapshot(
     lastWord,
     // has_hooks is clean on a server with pre-receive hooks.
     mergeable: pull.mergeable_state === "clean" || pull.mergeable_state === "has_hooks",
+    // A dismissed one counts too, so a human's dismissal sticks.
+    approverDone: reviews.some(
+      (r) =>
+        r.user?.login === `${config.github.approver}[bot]` &&
+        r.commit_id === pull.head.sha &&
+        (r.state === "APPROVED" || r.state === "DISMISSED"),
+    ),
   };
 }
 
@@ -234,6 +245,17 @@ export async function configAccess(config: Config, throttle: ThrottleOptions = {
   const slug = config.github.app;
   if (!slug) return operatorAccess(throttle);
   const dir = resolveAppDir(slug, process.env, homedir());
+  return appAccess(config, loadAppCredentials(dir, slug, (p) => readFileSync(p, "utf8")), throttle);
+}
+
+/**
+ * Access as the config's approver App. `CREW_APP_DIR` names the main App's
+ * directory, so it does not apply here.
+ */
+export async function approverAccess(config: Config, throttle: ThrottleOptions = {}): Promise<GitHubAccess> {
+  const slug = config.github.approver;
+  if (!slug) throw new Error("the config names no github.approver");
+  const dir = resolveAppDir(slug, { ...process.env, CREW_APP_DIR: undefined }, homedir());
   return appAccess(config, loadAppCredentials(dir, slug, (p) => readFileSync(p, "utf8")), throttle);
 }
 
@@ -359,6 +381,12 @@ export async function mergePr(access: GitHubAccess, pr: { repo: string; number: 
   const octokit = access.forRepo(pr.repo);
   const [owner, name] = pr.repo.split("/") as [string, string];
   await octokit.rest.pulls.merge({ owner, repo: name, pull_number: pr.number, sha, merge_method: method });
+}
+
+/** Submit an approving review of `sha` as `access`: the approver App's. */
+export async function approvePr(access: GitHubAccess, pr: { repo: string; number: number }, sha: string, body: string): Promise<void> {
+  const [owner, name] = pr.repo.split("/") as [string, string];
+  await access.forRepo(pr.repo).rest.pulls.createReview({ owner, repo: name, pull_number: pr.number, commit_id: sha, event: "APPROVE", body });
 }
 
 /** Post a comment on a PR or issue. */

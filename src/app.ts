@@ -26,6 +26,16 @@ export const APP_PERMISSIONS = {
   statuses: "read",
 } as const;
 
+/**
+ * The approver App's permissions. `contents: write` because GitHub counts an
+ * approval toward a branch rule only from an account that may write.
+ */
+export const APPROVER_PERMISSIONS = {
+  contents: "write",
+  pull_requests: "write",
+  metadata: "read",
+} as const;
+
 /** A GitHub App manifest, as the manifest flow accepts it. */
 export interface AppManifest {
   name: string;
@@ -57,7 +67,7 @@ export interface AppConversion {
  * The manifest for crew's App: {@link APP_PERMISSIONS}, private, no webhook
  * (crew polls until M4), subscribed to no events.
  */
-export function appManifest(opts: { name: string; url: string; redirectUrl: string }): AppManifest {
+export function appManifest(opts: { name: string; url: string; redirectUrl: string; approver?: boolean }): AppManifest {
   return {
     name: opts.name,
     url: opts.url,
@@ -65,7 +75,7 @@ export function appManifest(opts: { name: string; url: string; redirectUrl: stri
     public: false,
     // The manifest requires a hook URL even for an inactive hook; nothing is sent to it.
     hook_attributes: { url: "https://example.invalid/crew-webhook", active: false },
-    default_permissions: { ...APP_PERMISSIONS },
+    default_permissions: { ...(opts.approver ? APPROVER_PERMISSIONS : APP_PERMISSIONS) },
     default_events: [],
   };
 }

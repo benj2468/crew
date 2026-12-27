@@ -46,6 +46,8 @@ export type PlanStep =
     }
   /** Run a PR's author on the reviewer's requested changes. */
   | { kind: "respond"; pr: PrRef; author: string }
+  /** Submit the approver App's review (`github.approver`), or hand to a human if it needs one. */
+  | { kind: "approve"; pr: PrRef }
   /** Merge an approved PR (`merge:` in the config). */
   | { kind: "merge"; pr: PrRef }
   /** Run an author role in work mode. `atLimit`: it may only answer the human, not start anything. */
@@ -92,21 +94,29 @@ export function lastMarker(config: Config, snap: PrSnapshot) {
   return null;
 }
 
-/**
- * Whether crew may merge `snap`: `merge:` is on, the reviewer approved this
- * very commit, no human is waiting for an answer, and GitHub says it can go in.
- */
-export function mergeReady(config: Config, snap: PrSnapshot): boolean {
+/** Whether the reviewer approved this very commit and no human is waiting for an answer. */
+function approvedHead(config: Config, snap: PrSnapshot): boolean {
   const m = lastMarker(config, snap);
   return (
-    config.merge !== undefined &&
-    snap.mergeable &&
     !snap.draft &&
     loopState(config, snap.labels) === "approved" &&
     m?.verdict === "approve" &&
     m.sha === snap.headSha &&
     snap.lastWord?.trust !== "human"
   );
+}
+
+/** Whether the approver App owes `snap` its approving review. */
+export function approvalDue(config: Config, snap: PrSnapshot): boolean {
+  return config.github.approver !== undefined && !snap.approverDone && approvedHead(config, snap);
+}
+
+/**
+ * Whether crew may merge `snap`: `merge:` is on, the reviewer approved this
+ * very commit, no human is waiting for an answer, and GitHub says it can go in.
+ */
+export function mergeReady(config: Config, snap: PrSnapshot): boolean {
+  return config.merge !== undefined && snap.mergeable && approvedHead(config, snap);
 }
 
 /**
@@ -175,6 +185,8 @@ export function planReview(config: Config, snaps: readonly PrSnapshot[]): PlanSt
       });
     } else if (p.state === "changes" && p.role !== null) {
       steps.push({ kind: "respond", pr: p.ref, author: p.role });
+    } else if (p.state === "approved" && approvalDue(config, p.snap)) {
+      steps.push({ kind: "approve", pr: p.ref });
     } else if (p.state === "approved" && mergeReady(config, p.snap)) {
       steps.push({ kind: "merge", pr: p.ref });
     }
@@ -283,6 +295,8 @@ export function formatPlan(config: Config, steps: readonly PlanStep[]): string {
         }
         case "respond":
           return `${ref(s.pr)} respond by ${title(s.author)}`;
+        case "approve":
+          return `${ref(s.pr)} approve as ${config.github.approver}, or hand to a human if it needs one`;
         case "merge":
           return `${ref(s.pr)} merge (${config.merge}), or hand to a human if it needs one`;
         case "work":

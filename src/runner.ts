@@ -21,6 +21,8 @@ import {
   fetchSnapshots,
   closePr,
   mergePr,
+  approvePr,
+  approverAccess,
   postComment,
   type GitHubAccess,
 } from "./github.js";
@@ -170,6 +172,10 @@ export class Run implements LoopPorts {
 
   merge(pr: PrRef, sha: string, method: MergeMethod) {
     return mergePr(this.#access, pr, sha, method);
+  }
+
+  async approve(pr: PrRef, sha: string, body: string) {
+    await approvePr(await approverAccess(this.opts.config), pr, sha, body);
   }
 
   sleep(ms: number) {

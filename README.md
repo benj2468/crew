@@ -162,6 +162,30 @@ others. The App cannot edit CI workflows or branch protection.
 You can leave the App out, and the agents then act as your own `gh` login. That
 is fine for a trial, but GitHub will not let you approve PRs opened as you.
 
+#### Optional: a second App that approves
+
+GitHub does not let an author approve its own PR. If your branch protection asks
+for an approving review, a second App can give it once the reviewer approves:
+
+```bash
+crew app create --approver       # --org <org> for an organization's repo
+```
+
+Install it on the same repos, then name it in `crew.yaml`:
+
+```yaml
+github:
+  app: crew-<you>
+  approver: crew-<you>-approver
+```
+
+It approves only the commit the reviewer approved, never a PR that waits for a
+human (a gate, `lane=out`, the team's own rules). With it on, an agent's word
+alone satisfies your branch's review rule. Turn on **Dismiss stale pull request
+approvals** in branch protection, or a later push keeps the old approval. An
+App cannot be a code owner, so "Require review from Code Owners" still needs a
+person. `crew app check` checks both Apps.
+
 ### 3. Describe the team
 
 Copy the starter team, one author and one reviewer, into your repo:
