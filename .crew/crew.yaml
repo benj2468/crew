@@ -1,0 +1,71 @@
+# The agent team that works on crew, run by crew itself. crew reads this file,
+# and every prompt it names, at the default branch: a change takes effect once a
+# human merges it. Validate a change with `npm run crew -- check --root .`.
+project: crew
+repos: [benj2468/crew]
+# GitHub logins whose word outranks every agent's. Only they merge.
+humans: [benj2468]
+github: {app: crew-benj2468}
+agentLogins: ["crew-benj2468[bot]"]
+
+env:
+  # The service's PATH has no node; the flake's dev shell does.
+  enter: "nix develop {worktree} --command"
+  # The host has 8 GB and shares it with wayfinder's sessions (4.5 GB each).
+  memoryMax: 2500M
+
+prompts:
+  preamble: .crew/rules.md         # every role reads this first
+  authorPreamble: .crew/author.md  # then authors read this, then their own file
+
+roles:
+  engineer:
+    kind: author
+    title: engineer
+    prompt: .crew/roles/engineer.md
+    model: sonnet
+    budgetUsd: 5
+    lane: >-
+      All of crew: the CLI, the loop, the service and the dashboard (src/), their
+      tests (test/), the Nix package and module (nix/, flake.nix), and what
+      describes them: README.md, docs/design/, examples/ and skills/. Not the
+      team's own rules (the .crew/ at the root), CI workflows (.github/), or the
+      brand images (docs/brand/), which are the human's.
+  reviewer:
+    kind: reviewer
+    title: reviewer
+    prompt: .crew/roles/reviewer.md
+    model: opus
+    budgetUsd: 5
+
+# A PR that touches one of these paths waits for a human by name, even once
+# the reviewer approves it.
+gates:
+  - name: team-rules
+    paths: [".crew/**"]
+    note: This changes the agents' own rules. Say what they could do after it that they cannot do now.
+  - name: guardrails
+    paths:
+      - "src/{policy,trust,markers,gates,status,github}.ts"
+      - "src/{app,appauth,host,runtime,session}.ts"
+      - "src/dashboard/csrf.ts"
+    note: >-
+      This is what holds the agents back and keeps credentials safe. Look for a
+      stranger's text gaining trust, a refused action becoming possible, a check
+      that fails open, and a token or key reaching a session, a log or another host.
+  - name: config-format
+    paths: ["src/config.ts"]
+    note: Every team's crew.yaml is parsed by this. Check that an existing file still parses and means the same.
+  - name: dependencies-and-deploy
+    paths: ["package.json", "package-lock.json", "flake.lock", "nix/**"]
+    note: >-
+      This changes what runs on the hosts. Ask whether a new dependency is needed
+      at all, and whether an existing services.crew config still evaluates.
+
+limits: {wipPerRole: 2, roundsPerCycle: 3, restartsPerCycle: 1, runTimeout: 60m}
+
+# Cron, in the host's time zone. Uncomment once a run by hand has gone well.
+# schedule:
+#   engineer: "50 * * * *"
+#   poke: "*/3 * * * *"
+#   sweep: "45 23 * * *"
