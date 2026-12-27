@@ -9,7 +9,7 @@
  */
 import type { Config } from "../config.js";
 import { toSnapshot, type GitHubAccess, type RawEvent } from "../github.js";
-import { agentRoleOf, computeStatus, type PrSnapshot, type PrStatus } from "../status.js";
+import { computeStatus, inLoop, roleOfBranch, type PrSnapshot, type PrStatus } from "../status.js";
 import { classifyPost } from "../trust.js";
 import { beanWork, type BeanWork } from "./beanwork.js";
 
@@ -182,11 +182,11 @@ export async function fetchGhData(access: GitHubAccess, config: Config, now: Dat
     const octokit = access.forRepo(repo);
     const [owner, name] = repo.split("/") as [string, string];
     const q = { owner, repo: name, per_page: 100 };
-    // Agent PRs by crew's rule (own repo, role branch, trusted opener), never by branch name alone.
-    const isAgentPr = (p: Parameters<typeof toSnapshot>[2]) => agentRoleOf(config, toSnapshot(config, repo, p, [], [], []));
+    // By crew's own rule for what is in the loop, never by branch name alone.
+    const isOurs = (p: Parameters<typeof toSnapshot>[2]) => inLoop(config, toSnapshot(config, repo, p, [], [], []));
     const pulls = await octokit.paginate(octokit.rest.pulls.list, { ...q, state: "open" });
     work.push(...beanWork(config, repo, pulls));
-    const open = pulls.filter((p) => isAgentPr(p) !== null);
+    const open = pulls.filter(isOurs);
     await Promise.all(
       open.map(async (p) => {
         const [reviews, comments, events] = await Promise.all([
@@ -210,7 +210,7 @@ export async function fetchGhData(access: GitHubAccess, config: Config, now: Dat
 
     const recent = await octokit.rest.pulls.list({ ...q, state: "closed", sort: "updated", direction: "desc", per_page: 50 });
     for (const p of recent.data) {
-      const role = isAgentPr(p);
+      const role = isOurs(p) ? roleOfBranch(config, p.head.ref) : null;
       const at = p.merged_at ?? p.closed_at;
       if (role === null || !at || at < weekAgo) continue;
       closed.push({ repo, number: p.number, title: p.title, role, merged: p.merged_at !== null, closedAt: at, url: p.html_url });

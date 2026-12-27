@@ -11,7 +11,7 @@ import type { PrRef } from "./plan.js";
  * the reviewer.
  */
 export type Task =
-  /** An author's own run: pick work, or answer a human on its PRs. `open` is its open-PR count. */
+  /** An author's own run: pick work, or answer a human on its PRs. `open` counts its open PRs that crew opened. */
   | { mode: "work"; role: string; open: number }
   /** An author answers the reviewer's requested changes on its PR. */
   | { mode: "respond"; pr: PrRef; author: string }
@@ -21,14 +21,15 @@ export type Task =
   | {
       mode: "review";
       pr: PrRef;
-      author: string;
+      /** Null for a PR that is no role's. */
+      author: string | null;
       round: number;
       restarts: number;
       head: string;
       gates: string[];
     }
   /** Another author role reviews a PR's head commit, read-only, as input to the reviewer. */
-  | { mode: "peer-review"; pr: PrRef; role: string; author: string; head: string }
+  | { mode: "peer-review"; pr: PrRef; role: string; author: string | null; head: string }
   /** The reviewer's periodic sweep over whatever the loop missed. */
   | { mode: "sweep" };
 

@@ -18,12 +18,12 @@ import { Gates, ownRules } from "./gates.js";
 import { cycleCounts, parseMarker, type Marker } from "./markers.js";
 import { hasPeerReview, peerRequests } from "./peers.js";
 import { fixFirst, lastMarker, mergeReady, planReview, type PrRef } from "./plan.js";
-import { agentRoleOf, loopState, type LoopState, type PrSnapshot } from "./status.js";
+import { inLoop, loopState, openedByCrew, roleOfBranch, type LoopState, type PrSnapshot } from "./status.js";
 import type { RunResult, Task } from "./task.js";
 
 /** What the loop needs from the world. The real ones are GitHub and the Agent SDK; tests use fakes. */
 export interface LoopPorts {
-  /** Every open PR in the project's repos (agent PRs are picked out by the loop). */
+  /** Every open PR in the project's repos (the loop picks out its own). */
   snapshots(): Promise<PrSnapshot[]>;
   /** A fresh read of one PR, after a session may have changed it. */
   snapshot(pr: PrRef): Promise<PrSnapshot>;
@@ -119,13 +119,16 @@ class Pass {
     return `\n\ncc ${this.config.humans.map((h) => `@${h}`).join(" ")}`;
   }
 
-  async escalate(pr: PrRef, reason: string) {
+  /** `role`: the PR's author role. A PR of no role has no label to keep it in the loop once needs-human is gone. */
+  async escalate(pr: PrRef, role: string | null, reason: string) {
     this.ports.log(`#${pr.number} escalated: ${reason}`);
     await this.setState(pr, this.config.labels.needsHuman);
     await this.ports.comment(
       pr,
       `${this.config.agentSignature} **orchestrator**: stopping the agent loop on this PR: ${reason}. ` +
-        `Remove \`${this.config.labels.needsHuman}\` to hand it back to the loop.` +
+        (role === null
+          ? `Replace \`${this.config.labels.needsHuman}\` with \`${this.config.labels.needsReview}\` to hand it back to the loop.`
+          : `Remove \`${this.config.labels.needsHuman}\` to hand it back to the loop.`) +
         this.cc,
     );
   }
@@ -136,9 +139,9 @@ class Pass {
    * that will not land. A human's own PR is never closed by the loop: the
    * objection goes to that human instead.
    */
-  async reject(pr: PrRef, author: string | null) {
+  async reject(pr: PrRef, role: string | null, author: string | null) {
     if (author !== null && this.config.humans.includes(author)) {
-      await this.escalate(pr, `the ${this.reviewer} rejected it, but a human opened it, so a human decides. Its latest review says why`);
+      await this.escalate(pr, role, `the ${this.reviewer} rejected it, but a human opened it, so a human decides. Its latest review says why`);
       return;
     }
     this.ports.log(`#${pr.number} rejected by the ${this.reviewer}: closing`);
@@ -176,10 +179,10 @@ class Pass {
    * author's lane (`lane=out` on the approval), it trips a gate, or crew would
    * otherwise merge a change to the team's own rules. Empty if none.
    */
-  gateReason(role: string, snap: PrSnapshot, m: Marker): string {
+  gateReason(role: string | null, snap: PrSnapshot, m: Marker): string {
     const files = snap.files.map((path) => ({ repo: snap.repo, path }));
     const reasons: string[] = [];
-    if (m.outOfLane) reasons.push(`the ${this.reviewer} judged it outside the ${this.title(role)} lane`);
+    if (m.outOfLane && role !== null) reasons.push(`the ${this.reviewer} judged it outside the ${this.title(role)} lane`);
     for (const g of this.config.gates) {
       const hit = files.filter((f) => this.gates.gatesFor(f).includes(g.name)).map((f) => f.path);
       if (hit.length) reasons.push(`it touches ${g.name} (${hit.join(", ")})`);
@@ -197,7 +200,7 @@ class Pass {
    * instead, unless a human has handed it back since the approval: that is
    * their sign-off. A refusal leaves it approved, for a human or a later pass.
    */
-  async merge(pr: PrRef, role: string): Promise<void> {
+  async merge(pr: PrRef, role: string | null): Promise<void> {
     if (!this.config.merge) return;
     const snap = await this.ports.snapshot(pr);
     if (!mergeReady(this.config, snap)) return;
@@ -240,7 +243,7 @@ class Pass {
    * its behalf, `verdict=none`, so the request is answered and no later pass
    * retries it. A peer never escalates the PR: only the reviewer decides.
    */
-  async runPeers(pr: PrRef, author: string, snap: PrSnapshot): Promise<{ snap: PrSnapshot; ran: number }> {
+  async runPeers(pr: PrRef, author: string | null, snap: PrSnapshot): Promise<{ snap: PrSnapshot; ran: number }> {
     const { outstanding, ignored } = peerRequests(this.config, snap.reviews, author);
     for (const i of ignored) this.ports.log(`#${pr.number}: ignoring a peer-review request for ${i.role}: ${i.why}`);
     let latest = snap;
@@ -276,19 +279,21 @@ class Pass {
    * approval carries notes) or the author's response. Returns whether a
    * session ran, so a pass knows when nothing is left to do. An
    * approved PR is merged if crew may, which is no session. An escalated one,
-   * or one waiting outside the loop, takes no step.
+   * or one waiting outside the loop, takes no step. Nor does one with changes
+   * asked of it that is no role's (`role` null): whoever opened it pushes.
    */
-  async step(pr: PrRef, role: string): Promise<boolean> {
+  async step(pr: PrRef, role: string | null): Promise<boolean> {
     const { roundsPerCycle: cap, restartsPerCycle: maxRestarts } = this.config.limits;
     const L = this.config.labels;
     const state = this.state(pr);
     if (state === "changes") {
+      if (role === null) return false;
       const now = await this.ports.snapshot(pr);
       if (now.draft) return false;
       const before = now.headSha;
       const result = await this.ports.session({ mode: "respond", pr, author: role });
       if (result?.kind === "blocked") {
-        await this.escalate(pr, `the author is blocked (${result.reason})`);
+        await this.escalate(pr, role, `the author is blocked (${result.reason})`);
         return true;
       }
       if (result === null && (await this.ports.snapshot(pr)).headSha === before) {
@@ -311,7 +316,7 @@ class Pass {
     const { rounds, restarts } = cycleCounts(read.reviews, read.handbackAt, this.config.markerTags);
     const round = rounds + 1;
     if (round > cap) {
-      await this.escalate(pr, `it has had ${cap} review rounds`);
+      await this.escalate(pr, role, `it has had ${cap} review rounds`);
       return false;
     }
     // The reviewer always reviews with the peers' input in hand.
@@ -329,13 +334,13 @@ class Pass {
     });
     const after = await this.awaitMarker(pr, before);
     if (!after) {
-      await this.escalate(pr, `the ${this.reviewer}'s run posted no verdict marker`);
+      await this.escalate(pr, role, `the ${this.reviewer}'s run posted no verdict marker`);
       return true;
     }
     const m = lastMarker(this.config, after)!;
 
     if (m.verdict === "reject") {
-      await this.reject(pr, after.author);
+      await this.reject(pr, role, after.author);
       return true;
     }
 
@@ -353,7 +358,7 @@ class Pass {
 
     if (m.verdict === "approve") {
       let latest = after;
-      if (m.notes > 0) {
+      if (m.notes > 0 && role !== null) {
         const final = round >= cap;
         await this.ports.session({ mode: "notes", pr, author: role, final });
         if (!final) {
@@ -376,6 +381,7 @@ class Pass {
     if (m.next === "human" && round < cap) {
       await this.escalate(
         pr,
+        role,
         `the ${this.reviewer} handed it to a human on round ${round}. Its latest review says what needs deciding`,
       );
       return true;
@@ -395,6 +401,7 @@ class Pass {
       } else {
         await this.escalate(
           pr,
+          role,
           m.next === "restart"
             ? `the ${this.reviewer} asked to restart again, but all ${maxRestarts} restart(s) are used, so a human decides`
             : `the ${this.reviewer} handed it to a human after ${cap} rounds. Its latest review says what needs deciding`,
@@ -408,7 +415,7 @@ class Pass {
 }
 
 /**
- * One review pass, over every agent PR but the drafts: adopt new ones, re-queue stale ones, then drive every
+ * One review pass, over every PR in the loop but the drafts: adopt new ones, re-queue stale ones, then drive every
  * waiting PR through review ⇄ response, breadth first: each round gives every
  * PR one step (bug fixes first), and rounds repeat until none takes a step.
  * Depth first, one PR's whole cycle (a rework can take many minutes) would
@@ -426,29 +433,25 @@ export async function runReview(config: Config, ports: LoopPorts): Promise<void>
       await pass.setState(step.pr, config.labels.needsReview);
     }
   }
-  const agentPrs = snaps.flatMap((s) => {
-    const role = agentRoleOf(config, s);
-    return role === null || s.draft ? [] : [{ s, role }];
-  });
-  const order = fixFirst(agentPrs, (p) => p.s);
+  const order = fixFirst(snaps.filter((s) => inLoop(config, s) && !s.draft), (s) => s);
   for (let moved = true; moved; ) {
     moved = false;
-    for (const { s, role } of order) if (await pass.step(refOf(s), role)) moved = true;
+    for (const s of order) if (await pass.step(refOf(s), roleOfBranch(config, s.headRefName))) moved = true;
   }
 }
 
 /**
  * `work <role>`: the role's own session, and nothing else. Whatever it opens
  * or pushes is picked up by the review pass crew starts when the turn ends
- * (`runThenReview`). At its WIP limit with no PR where a human has the last
+ * (`runThenReview`). At its WIP limit (of PRs crew opened) with no PR where a human has the last
  * word, the session is skipped: it could only conclude there is nothing to do.
  *
  * @throws if `role` is not an author role.
  */
 export async function runWork(config: Config, ports: LoopPorts, role: string): Promise<void> {
   if (config.roles[role]?.kind !== "author") throw new Error(`${role} is not an author role`);
-  const mine = (await ports.snapshots()).filter((s) => agentRoleOf(config, s) === role);
-  const open = mine.length;
+  const mine = (await ports.snapshots()).filter((s) => inLoop(config, s) && roleOfBranch(config, s.headRefName) === role);
+  const open = mine.filter((s) => openedByCrew(config, s)).length;
   const atLimit = open >= config.limits.wipPerRole;
   if (atLimit && !mine.some((s) => s.lastWord?.trust === "human")) {
     ports.log(`${config.roles[role]!.title ?? role} is at the WIP limit (${open}/${config.limits.wipPerRole}) with no unanswered feedback; nothing to do`);

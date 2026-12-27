@@ -64,7 +64,7 @@ export function hasPeerReview(posts: readonly ReviewPost[], role: string, at: st
 }
 
 /**
- * The peer reviews owed on a PR whose author role is `author`, in config
+ * The peer reviews owed on a PR whose author role is `author` (null: no role's), in config
  * order, and the requests that cannot be honoured.
  *
  * Every role a request (`crew-review-request`) or a verdict's `peers=` names
@@ -76,7 +76,7 @@ export function hasPeerReview(posts: readonly ReviewPost[], role: string, at: st
 export function peerRequests(
   config: Config,
   posts: readonly ReviewPost[],
-  author: string,
+  author: string | null,
 ): { outstanding: PeerRequest[]; ignored: IgnoredRequest[] } {
   const latest = new Map<string, string>();
   const ignored = new Map<string, string>();

@@ -14,7 +14,7 @@ import { installationsFor, loadAppCredentials, resolveAppDir, type AppCredential
 import type { Config, MergeMethod } from "./config.js";
 import { apiUrl, githubHost, tokenVars } from "./host.js";
 import type { ReviewPost } from "./markers.js";
-import { agentRoleOf, loopState, type PrSnapshot } from "./status.js";
+import { inLoop, loopState, type PrSnapshot } from "./status.js";
 import { throttledFetch, type ThrottleOptions } from "./throttle.js";
 import { classifyPost, isTrustedLogin } from "./trust.js";
 import type { Board } from "./prompt.js";
@@ -244,17 +244,17 @@ export async function operatorAccess(throttle: ThrottleOptions = {}): Promise<Gi
   return { forRepo: () => octokit, login: data.login };
 }
 
-/** Snapshots of every open agent PR across the project's repos. */
+/** Snapshots of every open PR in the loop across the project's repos. */
 export async function fetchSnapshots(access: GitHubAccess, config: Config): Promise<PrSnapshot[]> {
   const out: PrSnapshot[] = [];
   for (const repo of config.repos) {
     const octokit = access.forRepo(repo);
     const [owner, name] = repo.split("/") as [string, string];
     const pulls = await octokit.paginate(octokit.rest.pulls.list, { owner, repo: name, state: "open", per_page: 100 });
-    // The full agent-PR rule, applied before any per-PR request: listing every
-    // page means a flood of strangers' PRs cannot hide an agent PR, and
+    // The full rule for what is in the loop, applied before any per-PR request: listing every
+    // page means a flood of strangers' PRs cannot hide one of ours, and
     // filtering here means each one costs no further calls.
-    const agentPulls = pulls.filter((p) => agentRoleOf(config, toSnapshot(config, repo, p, [], [], [])) !== null);
+    const agentPulls = pulls.filter((p) => inLoop(config, toSnapshot(config, repo, p, [], [], [])));
     out.push(...(await Promise.all(agentPulls.map((p) => snapshotOf(octokit, config, repo, p)))));
   }
   return out;

@@ -92,7 +92,7 @@ function verdict(m: Marker | null): string {
 const STATE_HELP: Record<LoopState, string> = {
   "needs-human": "The loop has stopped on these until you act.",
   approved: "The reviewer approved these; merging is yours.",
-  changes: "The author is answering review.",
+  changes: "The author is answering review. A PR that is no role's waits for whoever opened it to push.",
   "needs-review": "The reviewer picks these up on its next pass.",
   draft: "The reviewer leaves these alone until they are marked ready for review.",
   untracked: "Agent branches the loop has not labelled yet.",
@@ -109,7 +109,7 @@ ${order.map((state) => {
     if (!group.length) return "";
     return html`<section><h2>${stateWords(state)} (${group.length})</h2><p class="quiet">${STATE_HELP[state]}</p>
 <table><thead><tr><th>Pull request</th><th>Author</th><th>Review</th><th>Last verdict</th></tr></thead><tbody>${group.map(
-      (r: PrStatus) => html`<tr><td>${prLink(config, r.number)} ${r.title}</td><td>${roleLink(r.role)}</td>
+      (r: PrStatus) => html`<tr><td>${prLink(config, r.number)} ${r.title}</td><td>${r.role === null ? "no role" : roleLink(r.role)}</td>
 <td class="nw">round ${r.rounds} of ${config.limits.roundsPerCycle}${r.restarts ? `, restarted ${r.restarts}×` : ""}</td><td>${verdict(r.lastMarker)}</td></tr>`,
     )}</tbody></table></section>`;
   })}`;

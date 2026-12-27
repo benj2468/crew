@@ -83,7 +83,7 @@ export function prOwners(config: Config, runs: readonly Run[], statuses: readonl
       if (isAuthor(config, role)) owners.set(e.pr, role);
     }
   }
-  for (const row of statuses) owners.set(row.number, row.role);
+  for (const row of statuses) if (row.role !== null) owners.set(row.number, row.role);
   return owners;
 }
 

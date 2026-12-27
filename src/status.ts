@@ -3,7 +3,7 @@
  * round count. Pure: the GitHub reads happen in `github.ts`, which hands this
  * module {@link PrSnapshot}s.
  */
-import { authors, branchPrefixFor, type Config } from "./config.js";
+import { authors, branchPrefixFor, roleLabelFor, type Config } from "./config.js";
 import { cycleCounts, parseMarker, type Marker, type ReviewPost } from "./markers.js";
 import { isTrustedLogin } from "./trust.js";
 
@@ -51,7 +51,8 @@ export interface PrStatus {
   repo: string;
   number: number;
   title: string;
-  role: string;
+  /** The author role, or null for a PR on no role's branch. */
+  role: string | null;
   state: LoopState;
   rounds: number;
   restarts: number;
@@ -68,16 +69,31 @@ export function roleOfBranch(config: Config, branch: string): string | null {
 }
 
 /**
- * The author role a PR belongs to, or null if it is not an agent PR.
- *
- * The branch name is not enough: a fork's PR reports the fork's branch name,
- * so a stranger can name theirs `crew/<role>/…`, and an agent PR gets checked
- * out and built. An agent PR is on a role's branch *of the project's own
- * repo*, opened by a human or one of `agentLogins`.
+ * Whether crew itself opened a PR: its author is one of `agentLogins`. Without
+ * any, agents post as a human's account, and only a role's branch tells their
+ * PRs from that human's.
  */
-export function agentRoleOf(config: Config, pr: Pick<PrSnapshot, "fromFork" | "author" | "headRefName">): string | null {
-  if (pr.fromFork || !isTrustedLogin(config, pr.author)) return null;
-  return roleOfBranch(config, pr.headRefName);
+export function openedByCrew(config: Config, pr: Pick<PrSnapshot, "author" | "headRefName">): boolean {
+  if (config.agentLogins.length > 0) return pr.author !== null && config.agentLogins.includes(pr.author);
+  return isTrustedLogin(config, pr.author) && roleOfBranch(config, pr.headRefName) !== null;
+}
+
+/**
+ * Whether the review loop acts on a PR: crew opened it, or a human did and it
+ * carries a state or role label. Adding `labels.needsReview` is how a human
+ * asks for a review: GitHub cannot request one from an App, nor from a PR's
+ * own author.
+ *
+ * The labels are not enough: the PR gets checked out and built, so it must be
+ * on a branch of the project's own repo, opened by a human or `agentLogins`.
+ */
+export function inLoop(config: Config, pr: Pick<PrSnapshot, "fromFork" | "author" | "headRefName" | "labels">): boolean {
+  if (pr.fromFork || !isTrustedLogin(config, pr.author)) return false;
+  return (
+    openedByCrew(config, pr) ||
+    loopState(config, pr.labels) !== "untracked" ||
+    authors(config).some(([role]) => pr.labels.includes(roleLabelFor(config, role)))
+  );
 }
 
 /**
@@ -95,18 +111,17 @@ export function loopState(config: Config, labels: readonly string[]): LoopState 
   return order.find(([label]) => labels.includes(label))?.[1] ?? "untracked";
 }
 
-/** Status rows for the agent PRs among `prs`, sorted by repo then number. Non-agent PRs are dropped. */
+/** Status rows for the PRs in the loop among `prs`, sorted by repo then number. Others are dropped. */
 export function computeStatus(config: Config, prs: readonly PrSnapshot[]): PrStatus[] {
   const rows: PrStatus[] = [];
   for (const pr of prs) {
-    const role = agentRoleOf(config, pr);
-    if (role === null) continue;
+    if (!inLoop(config, pr)) continue;
     const markers = pr.reviews.flatMap((r) => parseMarker(r.body, config.markerTags) ?? []);
     rows.push({
       repo: pr.repo,
       number: pr.number,
       title: pr.title,
-      role,
+      role: roleOfBranch(config, pr.headRefName),
       state: pr.draft ? "draft" : loopState(config, pr.labels),
       ...cycleCounts(pr.reviews, pr.handbackAt, config.markerTags),
       lastMarker: markers.at(-1) ?? null,
@@ -133,7 +148,7 @@ export function formatStatus(config: Config, rows: readonly PrStatus[]): string 
   const multi = config.repos.length > 1;
   const cells = rows.map((r) => [
     `${multi ? r.repo.split("/")[1] : ""}#${r.number}`,
-    config.roles[r.role]?.title ?? r.role,
+    r.role === null ? "-" : (config.roles[r.role]?.title ?? r.role),
     r.state,
     `rounds=${r.rounds} restarts=${r.restarts} last=${showMarker(r.lastMarker)}`,
     r.title,

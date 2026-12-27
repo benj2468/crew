@@ -225,8 +225,8 @@ were put, marked with the PR, until the ref moves on.
   only `team` posts are log entries or questions, a `human` post is the
   manager's word (it answers any earlier question on that PR), and
   `untrusted` posts are ignored, so a stranger cannot put an item on the
-  manager's list. Agent PRs are recognised by `agentRoleOf`, not by branch
-  name alone.
+  manager's list. PRs in the loop are recognised by `inLoop`, not by branch
+  name.
 - **Questions** are lines like `Ben to confirm: …` or `**For Ben:** …` in a
   team post made after the PR's last human post.
 - **"Since your last visit"** comes from one cookie holding two times (when

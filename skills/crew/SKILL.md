@@ -49,6 +49,7 @@ Then answer in this order, leaving out what is empty:
 | Correct a PR | Comment on it (`gh pr comment`). Its author answers on its next run. |
 | Ask a role for its view of a PR | Comment, with this as the whole first line: `<!-- crew-review-request role=<role key> -->` |
 | Unblock a `needs-human` PR | Show the decision. Once they decide: merge it, or comment with the decision and remove the label `crew::needs-human`. |
+| Have the team review the user's own PR | Add the label `crew::needs-review` (any branch of the repo, not a fork) |
 | Take a PR out of the loop | Add the label `crew::needs-human` |
 | Land a PR | `gh pr merge <n>`, with the method the repo uses |
 | Overrule a rejection | `gh pr reopen <n>` |

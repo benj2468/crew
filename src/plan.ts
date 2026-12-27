@@ -12,7 +12,7 @@ import { authors, roleLabelFor, type Config } from "./config.js";
 import { Gates } from "./gates.js";
 import { cycleCounts, parseMarker } from "./markers.js";
 import { peerRequests } from "./peers.js";
-import { agentRoleOf, loopState, type LoopState, type PrSnapshot } from "./status.js";
+import { inLoop, loopState, openedByCrew, roleOfBranch, type LoopState, type PrSnapshot } from "./status.js";
 
 /** A PR, by repo and number. */
 export interface PrRef {
@@ -29,13 +29,13 @@ export type PlanStep =
   /** Stop the loop on a PR and hand it to a human. */
   | { kind: "escalate"; pr: PrRef; reason: string }
   /** Run another author role on a PR, read-only, for a peer review the PR is owed. Comes before the reviewer's review. */
-  | { kind: "peer-review"; pr: PrRef; role: string; author: string; head: string }
+  | { kind: "peer-review"; pr: PrRef; role: string; author: string | null; head: string }
   /** Run the reviewer on a PR. */
   | {
       kind: "review";
       pr: PrRef;
-      /** The PR's author role. */
-      author: string;
+      /** The PR's author role, or null if it is no role's. */
+      author: string | null;
       /** This review's round in the current cycle, 1-based. */
       round: number;
       /** Restarts used in the current cycle. */
@@ -56,17 +56,17 @@ export type PlanStep =
 interface Tracked {
   snap: PrSnapshot;
   ref: PrRef;
-  role: string;
+  /** Null for a PR on no role's branch: it is reviewed, but no role answers for it. */
+  role: string | null;
   state: LoopState;
 }
 
-/** The agent PRs among `snaps`, each with its role and state, in repo/number order. */
+/** The PRs in the loop among `snaps`, each with its role and state, in repo/number order. */
 function trackedPrs(config: Config, snaps: readonly PrSnapshot[]): Tracked[] {
   const out: Tracked[] = [];
   for (const snap of snaps) {
-    const role = agentRoleOf(config, snap);
-    if (role === null) continue;
-    out.push({ snap, ref: { repo: snap.repo, number: snap.number }, role, state: loopState(config, snap.labels) });
+    if (!inLoop(config, snap)) continue;
+    out.push({ snap, ref: { repo: snap.repo, number: snap.number }, role: roleOfBranch(config, snap.headRefName), state: loopState(config, snap.labels) });
   }
   return out.sort((a, b) => a.ref.repo.localeCompare(b.ref.repo) || a.ref.number - b.ref.number);
 }
@@ -110,7 +110,7 @@ export function mergeReady(config: Config, snap: PrSnapshot): boolean {
 }
 
 /**
- * One review pass over every agent PR that is not a draft. A draft is still
+ * One review pass over every PR in the loop (`inLoop`) that is not a draft. A draft is still
  * being written: it is not adopted, reviewed or handed back until it is marked
  * ready, and then it goes on from whatever state its labels say.
  *
@@ -119,7 +119,7 @@ export function mergeReady(config: Config, snap: PrSnapshot): boolean {
  *    changes PR whose head is not the last reviewed sha → needs-review.
  * 3. **Advance** each PR one session, bug fixes (`fix…` titles) first:
  *    needs-review → a review, or escalation past the round cap; changes → the
- *    author responds; approved → a merge, if {@link mergeReady}. Other approved
+ *    author role responds (a PR that is no role's waits for a push); approved → a merge, if {@link mergeReady}. Other approved
  *    PRs, and needs-human ones, wait. A review is preceded
  *    by a peer review for each role the PR is owed one by (see `peers.ts`).
  */
@@ -128,6 +128,7 @@ export function planReview(config: Config, snaps: readonly PrSnapshot[]): PlanSt
   const steps: PlanStep[] = [];
 
   for (const p of prs) {
+    if (p.role === null) continue;
     const label = roleLabelFor(config, p.role);
     if (p.snap.labels.includes(label)) continue;
     steps.push({ kind: "adopt", pr: p.ref, role: p.role, label });
@@ -172,7 +173,7 @@ export function planReview(config: Config, snaps: readonly PrSnapshot[]): PlanSt
         head: p.snap.headSha,
         gates: gates.tripped(files),
       });
-    } else if (p.state === "changes") {
+    } else if (p.state === "changes" && p.role !== null) {
       steps.push({ kind: "respond", pr: p.ref, author: p.role });
     } else if (p.state === "approved" && mergeReady(config, p.snap)) {
       steps.push({ kind: "merge", pr: p.ref });
@@ -221,7 +222,7 @@ export function reviewDue(
 
 /**
  * A `work <role>` turn: the role's own work run, unless
- * it is at its WIP limit with no PR where the human has the last word (a
+ * it is at its WIP limit (of PRs crew opened) with no PR where the human has the last word (a
  * session could then only conclude it has nothing to do).
  *
  * @throws if `role` is not an author role.
@@ -229,7 +230,7 @@ export function reviewDue(
 export function planWork(config: Config, snaps: readonly PrSnapshot[], role: string): PlanStep[] {
   if (config.roles[role]?.kind !== "author") throw new Error(`${role} is not an author role`);
   const mine = trackedPrs(config, snaps).filter((p) => p.role === role);
-  const open = mine.length;
+  const open = mine.filter((p) => openedByCrew(config, p.snap)).length;
   const atLimit = open >= config.limits.wipPerRole;
   const feedback = mine.some((p) => p.snap.lastWord?.trust === "human");
   return [atLimit && !feedback ? { kind: "idle", role, open } : { kind: "work", role, open, atLimit }];
@@ -244,7 +245,7 @@ export function feedbackDue(config: Config, snaps: readonly PrSnapshot[]): { rol
   const newest = new Map<string, string>();
   for (const p of trackedPrs(config, snaps)) {
     const w = p.snap.lastWord;
-    if (w?.trust !== "human") continue;
+    if (w?.trust !== "human" || p.role === null) continue;
     const seen = newest.get(p.role);
     if (seen === undefined || Date.parse(w.at) > Date.parse(seen)) newest.set(p.role, w.at);
   }
@@ -257,6 +258,7 @@ export function formatPlan(config: Config, steps: readonly PlanStep[]): string {
   const multi = config.repos.length > 1;
   const ref = (r: PrRef) => `${multi ? r.repo.split("/")[1] : ""}#${r.number}`;
   const title = (role: string) => config.roles[role]?.title ?? role;
+  const whose = (author: string | null) => (author === null ? "no role" : title(author));
   const reviewer = Object.entries(config.roles).find(([, r]) => r.kind === "reviewer")!;
   const { roundsPerCycle, restartsPerCycle, wipPerRole } = config.limits;
   return steps
@@ -271,10 +273,10 @@ export function formatPlan(config: Config, steps: readonly PlanStep[]): string {
         case "escalate":
           return `${ref(s.pr)} escalate to a human: ${s.reason}`;
         case "peer-review":
-          return `${ref(s.pr)} peer review by ${title(s.role)}: ${title(s.author)}'s PR, head ${s.head.slice(0, 7)}`;
+          return `${ref(s.pr)} peer review by ${title(s.role)}: ${whose(s.author)}'s PR, head ${s.head.slice(0, 7)}`;
         case "review": {
           let line =
-            `${ref(s.pr)} review by ${title(reviewer[0])}: ${title(s.author)}'s PR, round ${s.round}/${roundsPerCycle}, ` +
+            `${ref(s.pr)} review by ${title(reviewer[0])}: ${whose(s.author)}'s PR, round ${s.round}/${roundsPerCycle}, ` +
             `restarts ${s.restarts}/${restartsPerCycle}, head ${s.head.slice(0, 7)}`;
           if (s.gates.length) line += `; gates: ${s.gates.join(", ")}`;
           return line;

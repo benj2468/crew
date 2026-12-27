@@ -204,7 +204,7 @@ export function buildAttention(input: OverviewInput): AttentionItem[] {
     const q = questions.get(st.number);
     const reason = latestReason(input, st.number);
     const phrases = reason ? reasonPhrases(reason).join("; ") : "";
-    const base = { pr: st.number, role: st.role, title: `#${st.number} ${st.title}` };
+    const base = { pr: st.number, ...(st.role !== null && { role: st.role }), title: `#${st.number} ${st.title}` };
     if (q) {
       const who = q.agent ? `${q.agent.replace(/-engineer$/, "")} asks` : "An agent asks";
       const item: AttentionItem = { ...base, kind: "question", urgency: 10, why: `${who}: ${oneLine(q.text)}`, href: q.url, at: q.at };

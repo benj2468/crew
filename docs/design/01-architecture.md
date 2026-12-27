@@ -115,8 +115,8 @@ made wayfinder's loop cheap to operate; keep it.
 
 PR states: `crew::needs-review → crew::changes → crew::approved`, plus
 `crew::needs-human` as the off switch. Removing `needs-human` hands the PR back
-and starts a new cycle. The orchestrator owns every label; agents own only
-content.
+and starts a new cycle. The orchestrator owns every label, except that a human
+adds `needs-review` to put their own PR in the loop; agents own only content.
 
 With `merge:` set, the orchestrator merges an approved PR itself once the
 reviewed commit is still the head, GitHub reports it `clean` (checks green,
@@ -228,15 +228,18 @@ against the attacks wayfinder's review found (wayfinder PR #163):
   whatever role or signature it claims). Every reader uses it: review state,
   the poke trigger, agent log entries, and what a session's task message
   shows.
-- **An agent PR** is a role branch of the project's own repo opened by a
-  trusted login. A fork's PR reports the fork's branch name, so the name alone
-  would let a stranger's code be checked out and built.
+- **A PR is in the review loop** (`inLoop`) when an `agentLogins` login opened
+  it, or a human did and it carries a state or role label. It must also be on a
+  branch of the project's own repo, so no stranger's code is checked out and
+  built, whatever its labels or branch name. The label stands in for a review
+  request: GitHub refuses one to a PR's own author, and does not support one to
+  an App. The branch says only which role answers the review, if any.
 - **A marker is a post's whole first line**, at most one per post, and counts
   only from a trusted login. Anywhere else, a reviewer quoting PR text would
   bring a forged one with it.
 - **Lists are complete.** crew pages through every open PR, so a flood of
-  strangers' PRs cannot push an agent PR out of view, and applies the agent-PR
-  rule before making any further request per PR.
+  strangers' PRs cannot push an agent PR out of view, and applies the
+  `inLoop` rule before making any further request per PR.
 
 Still to build with the session loop (M1): the task message lists the agent
 PRs explicitly and shows other people's PRs and issues as `EXTERNAL` (number
@@ -318,7 +321,7 @@ down the others or the human's session.
 ### 5. Budget and convergence
 
 `maxBudgetUsd` and `maxTurns` per session, a wall-clock timeout, a WIP limit
-per role (at the limit with nothing to answer, no session starts at all), and a
+per role, on the PRs crew itself opened (at the limit with nothing to answer, no session starts at all), and a
 round cap per review cycle after which the reviewer must restart the cycle once
 or hand the PR to a human.
 

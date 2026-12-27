@@ -575,3 +575,37 @@ describe("merging", () => {
     expect(gh.logs).toEqual(["#1 approved but not merged: Resource not accessible by integration"]);
   });
 });
+
+describe("a human's PR on no role's branch", () => {
+  const mine = { author: "alice", headRefName: "docs/x", labels: [L.needsReview] };
+
+  it("is reviewed once, then waits for the human's push", async () => {
+    const gh = new FakeGitHub([mine]).script(changes());
+    await runReview(c, gh);
+    expect(gh.tasks).toEqual([expect.objectContaining({ mode: "review", author: null })]);
+    expect(gh.labelsOf(1)).toEqual([L.changes]);
+  });
+
+  it("is approved without a notes session", async () => {
+    const gh = new FakeGitHub([mine]).script(approve(1, " notes=2"));
+    await runReview(c, gh);
+    expect(modes(gh)).toEqual(["review"]);
+    expect(gh.labelsOf(1)).toEqual([L.approved]);
+  });
+
+  it("is escalated, not closed, on a reject, and says how to hand it back", async () => {
+    const gh = new FakeGitHub([mine]).script(reject());
+    await runReview(c, gh);
+    expect(gh.closed).toEqual([]);
+    expect(gh.labelsOf(1)).toEqual([L.needsHuman]);
+    expect(gh.comments[0]!.body).toContain(`Replace \`${L.needsHuman}\` with \`${L.needsReview}\``);
+  });
+});
+
+describe("runWork's WIP limit", () => {
+  it("counts only the PRs crew opened", async () => {
+    const gh = new FakeGitHub([1, 2, 3].map((number) => ({ number, author: "alice" }))).script(noop);
+    await runWork(c, gh, "backend");
+    expect(gh.tasks).toEqual([{ mode: "work", role: "backend", open: 0 }]);
+  });
+});

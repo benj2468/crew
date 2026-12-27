@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentRoleOf, computeStatus, formatStatus, loopState, roleOfBranch, type PrSnapshot } from "../src/status.js";
+import { computeStatus, formatStatus, inLoop, loopState, roleOfBranch, type PrSnapshot } from "../src/status.js";
 import { baseDoc, cfg } from "./fixtures.js";
 
 const c = cfg();
@@ -44,31 +44,37 @@ describe("roleOfBranch", () => {
   });
 });
 
-describe("agentRoleOf", () => {
+describe("inLoop", () => {
   const withBot = (() => {
     const doc = baseDoc();
     doc.agentLogins = ["crew-bot[bot]"];
     return cfg(doc);
   })();
 
-  it("attributes a role branch opened by a human or the team", () => {
-    expect(agentRoleOf(withBot, pr({ author: "alice" }))).toBe("backend");
-    expect(agentRoleOf(withBot, pr({ author: "crew-bot[bot]" }))).toBe("backend");
+  it("takes every PR crew opened, whatever its branch", () => {
+    expect(inLoop(withBot, pr({ author: "crew-bot[bot]" }))).toBe(true);
+    expect(inLoop(withBot, pr({ author: "crew-bot[bot]", headRefName: "feature/x" }))).toBe(true);
   });
 
-  it("rejects a fork PR on a role branch, whoever opened it", () => {
-    expect(agentRoleOf(withBot, pr({ fromFork: true, author: "mallory" }))).toBeNull();
-    expect(agentRoleOf(withBot, pr({ fromFork: true, author: "alice" }))).toBeNull();
+  it("takes a human's PR only once it is labelled, whatever its branch", () => {
+    for (const headRefName of ["crew/backend/thing", "feature/x"]) {
+      expect(inLoop(withBot, pr({ headRefName }))).toBe(false);
+      expect(inLoop(withBot, pr({ headRefName, labels: ["type::bug"] }))).toBe(false);
+      expect(inLoop(withBot, pr({ headRefName, labels: [L.needsReview] }))).toBe(true);
+      expect(inLoop(withBot, pr({ headRefName, labels: ["crew::backend"] }))).toBe(true);
+    }
   });
 
-  it("rejects a role branch opened by anyone else, or by a deleted account", () => {
-    expect(agentRoleOf(withBot, pr({ author: "mallory" }))).toBeNull();
-    expect(agentRoleOf(withBot, pr({ author: "crew-bot" }))).toBeNull();
-    expect(agentRoleOf(withBot, pr({ author: null }))).toBeNull();
+  it("refuses a fork or a stranger, whatever the labels", () => {
+    const labels = [L.needsReview, "crew::backend"];
+    expect(inLoop(withBot, pr({ labels, fromFork: true }))).toBe(false);
+    expect(inLoop(withBot, pr({ labels, fromFork: true, author: "crew-bot[bot]" }))).toBe(false);
+    for (const author of ["mallory", "crew-bot", null]) expect(inLoop(withBot, pr({ labels, author }))).toBe(false);
   });
 
-  it("still requires a role's branch", () => {
-    expect(agentRoleOf(withBot, pr({ headRefName: "feature/x" }))).toBeNull();
+  it("goes by the role's branch when agents post as a human's account", () => {
+    expect(inLoop(c, pr({}))).toBe(true);
+    expect(inLoop(c, pr({ headRefName: "feature/x" }))).toBe(false);
   });
 });
 
@@ -137,6 +143,10 @@ describe("formatStatus", () => {
     const out = formatStatus(c, computeStatus(c, [pr({ number: 12, labels: [L.needsReview] })]));
     expect(out.split("\n")).toHaveLength(1);
     expect(out).toMatch(/^#12\s+backend\s+needs-review\s+rounds=0 restarts=0 last=none/);
+  });
+
+  it("shows a PR of no role with a dash", () => {
+    expect(formatStatus(c, computeStatus(c, [pr({ headRefName: "feature/x", labels: [L.needsReview] })]))).toMatch(/^#1\s+-\s+needs-review/);
   });
 
   it("qualifies PR numbers with the repo in a multi-repo project", () => {

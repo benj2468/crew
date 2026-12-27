@@ -9,7 +9,7 @@
  * login alone.
  */
 import { authors, type Config } from "./config.js";
-import { agentRoleOf } from "./status.js";
+import { inLoop, roleOfBranch } from "./status.js";
 import type { RunResult, Task } from "./task.js";
 import { isTrustedLogin } from "./trust.js";
 
@@ -51,6 +51,9 @@ export interface Board {
 
 const title = (config: Config, role: string): string => config.roles[role]?.title ?? role;
 
+/** What a PR is called whose author role is `role`. */
+const whose = (config: Config, role: string | null): string => (role === null ? "none of the roles" : title(config, role));
+
 const byRepoNumber = <T extends { repo: string; number: number }>(xs: readonly T[]): T[] =>
   [...xs].sort((a, b) => a.repo.localeCompare(b.repo) || a.number - b.number);
 
@@ -63,7 +66,7 @@ function laneOf(config: Config, role: string, indent = "  "): string | null {
 }
 
 /** Every author's lane but `except`'s, one entry each: title, the name `peers=` takes, then the lane. */
-function otherLanes(config: Config, except: string): string[] {
+function otherLanes(config: Config, except: string | null): string[] {
   return authors(config)
     .filter(([role]) => role !== except)
     .map(([role]) => `  ${title(config, role)} (peers=${role}): ${laneOf(config, role, "    ")}`);
@@ -91,7 +94,8 @@ function modeRef(config: Config, pr: { repo: string; number: number }): string {
  * Only logins in `humans`/`agentLogins` get titles shown; every other PR or
  * issue appears as an `EXTERNAL` line with its number and login, because a
  * title on a public repo is arbitrary text from a stranger. A fork's PR is
- * never an agent PR, whatever its branch is called.
+ * never an agent PR, whatever its branch is called. A human's PR is listed
+ * with the agents' once it is in the review loop.
  */
 export function contextBlock(
   config: Config,
@@ -105,7 +109,7 @@ export function contextBlock(
     .join(", ");
 
   const prs = byRepoNumber(board.prs);
-  const agentPrs = prs.filter((p) => agentRoleOf(config, p) !== null);
+  const agentPrs = prs.filter((p) => inLoop(config, p));
   const trustedPrs = prs.filter((p) => !p.fromFork && isTrustedLogin(config, p.author));
   const externalPrs = prs.filter((p) => p.fromFork || !isTrustedLogin(config, p.author));
   const issues = byRepoNumber(board.issues);
@@ -125,7 +129,7 @@ export function contextBlock(
     ].join("\n"),
     section(
       "Agent PRs (the only PRs any agent may check out, build or push to):",
-      agentPrs.map((p) => `  ${ref(config, p)} ${title(config, agentRoleOf(config, p)!)}${p.draft ? " (draft)" : ""}`),
+      agentPrs.map((p) => `  ${ref(config, p)} ${whose(config, roleOfBranch(config, p.headRefName))}${p.draft ? " (draft)" : ""}`),
     ),
     section(
       `Open PRs by ${config.humans.join(", ")} or the team:`,
@@ -170,18 +174,26 @@ function firstPart(config: Config, task: Task): string {
       return `Mode: notes ${modeRef(config, task.pr)} ${how}\nCheck the branch out with \`${checkout(config, task.pr)}\`.`;
     }
     case "review": {
-      const author = title(config, task.author);
+      const author = whose(config, task.author);
       let text =
         `Mode: review ${modeRef(config, task.pr)} round=${task.round}/${config.limits.roundsPerCycle} ` +
         `restarts=${task.restarts}/${config.limits.restartsPerCycle}\n` +
         `Author: ${author}. Head commit to review: ${task.head}. Check it out with \`${checkout(config, task.pr)}\`.`;
-      text +=
-        `\nThe ${author} lane: ${laneOf(config, task.author)}\n` +
-        `The team's other lanes:\n${otherLanes(config, task.author).join("\n")}\n` +
-        `Judge whether this PR stays in the ${author} lane. Where it changes what another lane owns, ask that role ` +
-        `for a peer review before you approve: add peers=<role>[,<role>...] to your marker, and you review again ` +
-        `with their input. If it leaves the ${author} lane, justified or not, add lane=out to your marker, after ` +
-        `any peers= and before any next=: a human signs off on an approval that carries it.`;
+      if (task.author === null) {
+        text +=
+          `\nThis PR is no role's, so it has no lane: never add lane=out.\n` +
+          `The team's lanes:\n${otherLanes(config, null).join("\n")}\n` +
+          `Where it changes what a lane owns, ask that role for a peer review before you approve: add ` +
+          `peers=<role>[,<role>...] to your marker, and you review again with their input.`;
+      } else {
+        text +=
+          `\nThe ${author} lane: ${laneOf(config, task.author)}\n` +
+          `The team's other lanes:\n${otherLanes(config, task.author).join("\n")}\n` +
+          `Judge whether this PR stays in the ${author} lane. Where it changes what another lane owns, ask that role ` +
+          `for a peer review before you approve: add peers=<role>[,<role>...] to your marker, and you review again ` +
+          `with their input. If it leaves the ${author} lane, justified or not, add lane=out to your marker, after ` +
+          `any peers= and before any next=: a human signs off on an approval that carries it.`;
+      }
       if (task.gates.length > 0) {
         text += `\nThis PR trips the ${task.gates.join(", ")} gate: a human reviews it before merge.`;
         for (const name of task.gates) {
@@ -196,7 +208,7 @@ function firstPart(config: Config, task: Task): string {
       const reviewer = Object.entries(config.roles).find(([, r]) => r.kind === "reviewer")![0];
       return [
         `Mode: peer-review ${modeRef(config, task.pr)}`,
-        `Author: ${title(config, task.author)}. Head commit to review: ${task.head}. Check it out with \`${checkout(config, task.pr)}\`.`,
+        `Author: ${whose(config, task.author)}. Head commit to review: ${task.head}. Check it out with \`${checkout(config, task.pr)}\`.`,
         `You are a peer here, not the reviewer: review this PR from your own lane's expertise. What does this change mean ` +
           `for the code and the invariants you own? Your review is input to the ${title(config, reviewer)}, who decides.`,
         `Your lane: ${laneOf(config, task.role)}`,

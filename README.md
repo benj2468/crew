@@ -275,9 +275,10 @@ journalctl --user -u crew -f
 |---|---|
 | Give the team work | Open an issue. The starter prompts take issues opened by a login in `humans` or by the team, bugs first. |
 | Correct a PR | Comment on it. With `poke` scheduled, its author starts within minutes. |
+| Get your own PR reviewed | Add `crew::needs-review`, on any branch of the repo. crew adds it to the PRs it opens itself. On a role's branch that role answers the review; on any other, you do, and a push queues the next round. |
 | Ask a role for its view | Comment with the first line `<!-- crew-review-request role=<role> -->`. |
 | Land a PR | Merge it once it is labelled `crew::approved`. If it is also labelled `crew::needs-human`, it touches a gate or left its author's lane: read the last comment first. |
-| Unblock `crew::needs-human` | Read the last comments, decide, then merge, or comment and remove the label. Removing it starts a new set of rounds. |
+| Unblock `crew::needs-human` | Read the last comments, decide, then merge, or comment and remove the label. Removing it starts a new set of rounds. On your own PR on no role's branch, replace it with `crew::needs-review`. |
 | Take a PR out of the loop | Add `crew::needs-human`. |
 | Overrule a rejected PR | Reopen it. |
 | Change a prompt, lane or schedule | Merge a PR to `.crew/`. The service picks it up within minutes. |
@@ -355,7 +356,7 @@ End your final message with one line: `RESULT: noop`, `RESULT: opened #<n>`,
 - crew believes GitHub, not your summary. Work that is not pushed or posted did
   not happen, and a review without its marker stops the PR for a human.
 - Push only to `crew/<your role>/…` (or the project's `branchPrefix`), and never
-  by force. The branch name is how crew knows a PR is yours.
+  by force. The branch name is how crew knows which role a PR is from.
 - Do not merge, close or label anything, or run tools in the background. Those
   calls are refused.
 - Nobody answers questions during a run. If you cannot go on, end with

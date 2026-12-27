@@ -39,13 +39,27 @@ describe("planReview", () => {
     ]);
   });
 
-  it("ignores PRs that are not agent PRs: forks, strangers, other branches", () => {
+  it("ignores PRs that are not in the loop: forks, strangers, a human's unlabelled ones", () => {
     const steps = planReview(c, [
       pr({ number: 1, fromFork: true }),
       pr({ number: 2, author: "mallory" }),
-      pr({ number: 3, headRefName: "feature/x" }),
+      pr({ number: 3, author: "alice", labels: [] }),
     ]);
     expect(steps).toEqual([]);
+  });
+
+  it("reviews a human's PR on any branch once labelled, and leaves the changes to the human", () => {
+    const mine = pr({ author: "alice", headRefName: "docs/x", labels: [L.needsReview] });
+    const steps = planReview(c, [mine]);
+    expect(steps).toEqual([expect.objectContaining({ kind: "review", author: null, round: 1 })]);
+    expect(formatPlan(c, steps)).toContain("no role's PR");
+    const reviews = [marker("2026-11-01T00:00:00Z", "verdict=changes sha=beef01")];
+    expect(planReview(c, [{ ...mine, labels: [L.changes], reviews }])).toEqual([]);
+    expect(planReview(c, [{ ...mine, labels: [L.changes], reviews, headSha: "beef02" }]).map((s) => s.kind)).toEqual(["requeue", "review"]);
+  });
+
+  it("queues a PR crew opened on no role's branch", () => {
+    expect(planReview(c, [pr({ headRefName: "feature/x", labels: [] })]).map((s) => s.kind)).toEqual(["requeue", "review"]);
   });
 
   it("leaves drafts alone in every state, until they are ready", () => {
@@ -267,5 +281,15 @@ describe("formatPlan", () => {
 
   it("says so when there is nothing to do", () => {
     expect(formatPlan(c, [])).toBe("nothing to do");
+  });
+});
+
+describe("the WIP limit", () => {
+  it("counts only the PRs crew opened", () => {
+    const labels = ["crew::backend", L.approved];
+    const humans = [1, 2, 3].map((number) => pr({ number, author: "alice", labels }));
+    expect(planWork(c, humans, "backend")).toEqual([{ kind: "work", role: "backend", open: 0, atLimit: false }]);
+    const crews = [4, 5].map((number) => pr({ number, labels }));
+    expect(planWork(c, [...humans, ...crews], "backend")).toEqual([{ kind: "idle", role: "backend", open: 2 }]);
   });
 });
