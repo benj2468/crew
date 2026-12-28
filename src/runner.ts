@@ -26,6 +26,8 @@ import {
   postComment,
   type GitHubAccess,
 } from "./github.js";
+import { beansSettings, listBeans, type Bean } from "./dashboard/beans.js";
+import { GitRef } from "./dashboard/project.js";
 import { githubHost } from "./host.js";
 import type { LoopPorts } from "./loop.js";
 import type { PrRef } from "./plan.js";
@@ -72,6 +74,14 @@ export function showAt(root: string, ref: string, path: string): string {
   } catch {
     throw new Error(`${path} does not exist at ${ref}`);
   }
+}
+
+/** The beans committed in `root` at `ref`, or null if the project has no `.beans.yml` and so keeps its backlog in GitHub issues. */
+export function beansAt(root: string, ref: string): Bean[] | null {
+  const at = new GitRef(root, ref);
+  const settings = at.readFile(".beans.yml");
+  if (settings === null) return null;
+  return listBeans(at.files("").map((f) => f.path), (p) => at.readFile(p), beansSettings(settings).dir);
 }
 
 /** A run in progress: the loop's ports, plus where it logs. */
@@ -235,7 +245,7 @@ export class Run implements LoopPorts {
 
     const board = await fetchBoard(this.#access, config);
     const today = new Date().toISOString().slice(0, 10);
-    const message = taskMessage(config, task, contextBlock(config, { role, board, baseRef: ref, baseSha: this.#baseSha, today }));
+    const message = taskMessage(config, task, contextBlock(config, { role, board, beans: beansAt(root, this.#baseSha), baseRef: ref, baseSha: this.#baseSha, today }));
     const system = sessionSystemPrompt(promptFiles(config, role).map((f) => showAt(root, ref, f.path)));
 
     const stem = join(this.runDir, sessionStem(new Date(), title));
