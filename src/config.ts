@@ -76,6 +76,19 @@ const author = z.object({
    * is that role's without being listed here.
    */
   beanTags: z.array(z.string().min(1)).optional(),
+  /**
+   * A Claude Code settings file this role's sessions get instead of
+   * `env.settings`, read the same way. For a role whose lane is files the
+   * others are denied.
+   */
+  settings: z.string().optional(),
+  /**
+   * Let this role push changes to `.github/workflows/`. The App then needs
+   * `workflows: write`, and every other role's sessions get a token without
+   * it. A pushed workflow runs in the role's PR before any human reads it,
+   * with whatever secrets the repo gives pull requests.
+   */
+  workflows: z.boolean().optional(),
 });
 
 const reviewer = z.object({

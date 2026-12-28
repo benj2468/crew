@@ -159,6 +159,13 @@ is named `crew-<org>`, or `crew-<your login>` without `--org`.
 Its key is saved in `~/.config/crew/apps/<slug>/` on this machine; keep it off
 others. The App cannot edit CI workflows or branch protection.
 
+To let one role edit workflows, set `workflows: true` on it in `crew.yaml`, give
+the App **Workflows: read and write** in its settings on GitHub, and accept the
+new permission on the installation. Every other role's sessions still get a
+token without it. A workflow the role pushes runs in its PR before anyone reads
+it, with the secrets the repo gives pull requests, so keep deploy secrets in an
+environment limited to your default branch.
+
 You can leave the App out, and the agents then act as your own `gh` login. That
 is fine for a trial, but GitHub will not let you approve PRs opened as you.
 

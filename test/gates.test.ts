@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Gates } from "../src/gates.js";
+import { Gates, ownRules } from "../src/gates.js";
 import { baseDoc, cfg, p } from "./fixtures.js";
 
 describe("Gates", () => {
@@ -33,5 +33,13 @@ describe("Gates", () => {
     const g = new Gates(cfg(doc));
     expect(g.gatesFor(p("deploy/x.nix", "acme/infra"))).toEqual(["deploy"]);
     expect(g.gatesFor(p("deploy/x.nix"))).toEqual([]);
+  });
+});
+
+describe("ownRules", () => {
+  it("counts a role's own settings file among the team's rules", () => {
+    const doc = baseDoc();
+    doc.roles.backend.settings = "agents/backend.json";
+    expect(ownRules(cfg(doc), [p("agents/backend.json"), p("server/a.rs")])).toEqual(["agents/backend.json"]);
   });
 });
