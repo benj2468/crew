@@ -106,8 +106,15 @@ function approvedHead(config: Config, snap: PrSnapshot): boolean {
   );
 }
 
+/** Whether every PR of `role` needs a human's approval (`humanApproval`). */
+export function needsHumanApproval(config: Config, role: string | null): boolean {
+  const r = role === null ? undefined : config.roles[role];
+  return r?.kind === "author" && r.humanApproval === true;
+}
+
 /** Whether the approver App owes `snap` its approving review. */
 export function approvalDue(config: Config, snap: PrSnapshot): boolean {
+  if (needsHumanApproval(config, roleOfBranch(config, snap.headRefName))) return false;
   return config.github.approver !== undefined && !snap.approverDone && approvedHead(config, snap);
 }
 

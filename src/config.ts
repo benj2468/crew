@@ -89,6 +89,12 @@ const author = z.object({
    * with whatever secrets the repo gives pull requests.
    */
   workflows: z.boolean().optional(),
+  /**
+   * Every PR of this role waits for a human once the reviewer approves it,
+   * whatever it touches, and the approver App never approves one, not even
+   * after a human hands it back.
+   */
+  humanApproval: z.boolean().optional(),
 });
 
 const reviewer = z.object({

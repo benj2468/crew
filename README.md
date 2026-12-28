@@ -187,7 +187,8 @@ github:
 ```
 
 It approves only the commit the reviewer approved, never a PR that waits for a
-human (a gate, `lane=out`, the team's own rules). With it on, an agent's word
+human (a gate, `lane=out`, the team's own rules). It never approves a PR of a
+role with `humanApproval: true` in `crew.yaml`: those always wait for a person. With it on, an agent's word
 alone satisfies your branch's review rule. Turn on **Dismiss stale pull request
 approvals** in branch protection, or a later push keeps the old approval. An
 App cannot be a code owner, so "Require review from Code Owners" still needs a

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { labelEdits, runReview, runSweep, runWork, type LoopPorts } from "../src/loop.js";
-import type { PrRef } from "../src/plan.js";
+import { planReview, type PrRef } from "../src/plan.js";
 import type { RunResult, Task } from "../src/prompt.js";
 import type { PrSnapshot } from "../src/status.js";
 import { baseDoc, cfg } from "./fixtures.js";
@@ -635,6 +635,21 @@ describe("github.approver", () => {
     pr.handbackAt = gh.now();
     await runReview(on, gh);
     expect(gh.approved).toEqual(["1 aaa001"]);
+  });
+
+  it("never approves a PR of a role with humanApproval, even once handed back", async () => {
+    const roles = { ...doc.roles, backend: { ...doc.roles.backend, humanApproval: true } };
+    const held = cfg({ ...doc, roles, github: { app: "crew-bot", approver: "crew-ok" } });
+    const gh = new FakeGitHub([{}]).script(approve());
+    await runReview(held, gh);
+    expect(gh.labelsOf(1)).toContain(L.needsHuman);
+    const pr = gh.prs.get(1)!;
+    pr.labels = pr.labels.filter((l) => l !== L.needsHuman);
+    pr.handbackAt = gh.now();
+    await runReview(held, gh);
+    expect(gh.approved).toEqual([]);
+    // Nothing left for a pass to do, or poke would start one every few minutes.
+    expect(planReview(held, await gh.snapshots())).toEqual([]);
   });
 
   it("is off unless named", async () => {

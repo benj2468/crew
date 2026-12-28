@@ -17,7 +17,7 @@ import { roleLabelFor, type Config, type MergeMethod } from "./config.js";
 import { Gates, ownRules } from "./gates.js";
 import { cycleCounts, parseMarker, type Marker } from "./markers.js";
 import { hasPeerReview, peerRequests } from "./peers.js";
-import { approvalDue, fixFirst, lastMarker, mergeReady, planReview, type PrRef } from "./plan.js";
+import { approvalDue, fixFirst, lastMarker, mergeReady, needsHumanApproval, planReview, type PrRef } from "./plan.js";
 import { inLoop, loopState, openedByCrew, roleOfBranch, type LoopState, type PrSnapshot } from "./status.js";
 import type { RunResult, Task } from "./task.js";
 
@@ -178,13 +178,15 @@ class Pass {
 
   /**
    * Why an approved PR still needs a human: the reviewer judged it outside its
-   * author's lane (`lane=out` on the approval), it trips a gate, or crew would
+   * author's lane (`lane=out` on the approval), its author's role has
+   * `humanApproval`, it trips a gate, or crew would
    * otherwise merge a change to the team's own rules. Empty if none.
    */
   gateReason(role: string | null, snap: PrSnapshot, m: Marker): string {
     const files = snap.files.map((path) => ({ repo: snap.repo, path }));
     const reasons: string[] = [];
     if (m.outOfLane && role !== null) reasons.push(`the ${this.reviewer} judged it outside the ${this.title(role)} lane`);
+    if (needsHumanApproval(this.config, role)) reasons.push(`every PR of the ${this.title(role!)} does`);
     for (const g of this.config.gates) {
       const hit = files.filter((f) => this.gates.gatesFor(f).includes(g.name)).map((f) => f.path);
       if (hit.length) reasons.push(`it touches ${g.name} (${hit.join(", ")})`);
