@@ -93,6 +93,8 @@ export class Run implements LoopPorts {
   #identity: SessionIdentity = {};
   #scope = false;
   #settingsPath: string | undefined;
+  /** Holds the `gh` whose token may push workflows, for the roles that may. */
+  #workflowsBinDir: string | undefined;
 
   private constructor(readonly opts: RunOptions) {
     const now = new Date();
@@ -128,13 +130,19 @@ export class Run implements LoopPorts {
     });
     if (config.github.app) {
       if (!opts.tokenCommand) throw new Error("the config names an App, but no token command was given");
+      const tokenCommand = opts.tokenCommand;
       const binDir = join(run.runDir, "bin");
+      run.#workflowsBinDir = join(run.runDir, "bin-workflows");
       const ghConfigDir = join(stateDir, "gh-config");
-      mkdirSync(binDir, { recursive: true });
       mkdirSync(ghConfigDir, { recursive: true });
       const gh = findOnPath("gh", process.env.PATH);
       if (!gh) throw new Error("gh is not on PATH; sessions need it to act as the App");
-      writeFileSync(join(binDir, "gh"), ghWrapperScript({ tokenCommand: opts.tokenCommand, gh, ghConfigDir, host: githubHost() }), { mode: 0o755 });
+      const wrap = (dir: string, extra: string[]) => {
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, "gh"), ghWrapperScript({ tokenCommand: [...tokenCommand, ...extra], gh, ghConfigDir, host: githubHost() }), { mode: 0o755 });
+      };
+      wrap(binDir, []);
+      wrap(run.#workflowsBinDir, ["--workflows"]);
       run.#identity = { binDir, ghConfigDir, git: await botIdentity(run.#access, config.repos[0]!, config.github.app) };
     }
     if (config.env.buildJobs !== undefined) run.#identity.buildJobs = config.env.buildJobs;
@@ -252,6 +260,15 @@ export class Run implements LoopPorts {
     writeFileSync(`${stem}.task`, message + "\n");
     this.log(startLine(title, r.model, message.split("\n", 1)[0]!));
 
+    const readOnly = task.mode === "peer-review";
+    const identity = { ...this.#identity };
+    if (r.kind === "author" && r.workflows && !readOnly && this.#workflowsBinDir) identity.binDir = this.#workflowsBinDir;
+    let settingsPath = this.#settingsPath;
+    if (r.kind === "author" && r.settings) {
+      settingsPath = join(this.runDir, `settings-${role}.json`);
+      writeFileSync(settingsPath, showAt(root, ref, r.settings));
+    }
+
     const home = homedir();
     const outcome = await runSession({
       cwd: wt,
@@ -260,15 +277,15 @@ export class Run implements LoopPorts {
       model: r.model,
       ...(r.budgetUsd !== undefined && { budgetUsd: r.budgetUsd }),
       timeoutMs: durationMs(config.limits.runTimeout),
-      env: sessionEnv(process.env, this.#identity),
+      env: sessionEnv(process.env, identity),
       wrap: {
         scope: this.#scope,
         worktree: wt,
         ...(config.env.memoryMax && { memoryMax: config.env.memoryMax }),
         ...(config.env.enter && { enter: config.env.enter }),
-        ...(this.#identity.binDir && { binDir: this.#identity.binDir }),
+        ...(identity.binDir && { binDir: identity.binDir }),
       },
-      ...(this.#settingsPath && { settingsPath: this.#settingsPath }),
+      ...(settingsPath && { settingsPath }),
       ...(process.env.CREW_CLAUDE_PATH && { executable: process.env.CREW_CLAUDE_PATH }),
       ...(process.env.CREW_CLAUDE_PLUGINS && { plugins: process.env.CREW_CLAUDE_PLUGINS.split(":") }),
       policy: {
@@ -284,7 +301,7 @@ export class Run implements LoopPorts {
           join(this.opts.stateDir, "gh-config"),
         ],
         home,
-        readOnly: task.mode === "peer-review",
+        readOnly,
       },
       transcript: createWriteStream(`${stem}.jsonl`),
       stderr: createWriteStream(`${stem}.stderr`),

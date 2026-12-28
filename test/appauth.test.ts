@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { installationsFor, loadAppCredentials, permissionProblems, resolveAppDir } from "../src/appauth.js";
+import { appPermissions, installationsFor, loadAppCredentials, permissionProblems, resolveAppDir } from "../src/appauth.js";
 import { APP_PERMISSIONS } from "../src/app.js";
 import { baseDoc, cfg } from "./fixtures.js";
 
@@ -104,6 +104,15 @@ describe("permissionProblems", () => {
   it("errors on a permission crew never asked for", () => {
     const probs = permissionProblems({ ...APP_PERMISSIONS, workflows: "write" });
     expect(probs).toEqual([{ level: "error", message: expect.stringMatching(/workflows/) }]);
+  });
+
+  it("wants workflows only when a role may edit them", () => {
+    const doc = baseDoc();
+    expect(appPermissions(cfg(doc))).toEqual(APP_PERMISSIONS);
+    doc.roles.backend.workflows = true;
+    const want = appPermissions(cfg(doc));
+    expect(permissionProblems({ ...APP_PERMISSIONS, workflows: "write" }, want)).toEqual([]);
+    expect(permissionProblems({ ...APP_PERMISSIONS }, want)).toEqual([{ level: "error", message: expect.stringMatching(/lacks workflows/) }]);
   });
 
   it("errors on write where crew asked for read", () => {

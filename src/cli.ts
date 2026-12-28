@@ -24,7 +24,7 @@ import { parseServiceConfig } from "./service.js";
 import { cmdAppToken, cmdPoke, cmdRun, defaultRef, defaultStateDir, runConfig } from "./commands.js";
 import { authorNames } from "./runner.js";
 import { parseConfig, type Config, type RepoPath } from "./config.js";
-import { permissionProblems } from "./appauth.js";
+import { appPermissions, permissionProblems } from "./appauth.js";
 import { approverAccess, configAccess, fetchSnapshots, operatorAccess, operatorOctokit, type GitHubAccess } from "./github.js";
 import { apiUrl } from "./host.js";
 import { feedbackDue, formatPlan, planReview, planWork } from "./plan.js";
@@ -44,7 +44,7 @@ commands:
   sweep        the reviewer's sweep over whatever the loop missed
   poke [--unit-prefix crew-<project>-]
            start <prefix><role>.service for each role a human is waiting on
-  app token --slug <s> --repo <owner/name>
+  app token --slug <s> --repo <owner/name> [--workflows]
            print an App installation token (cached); what sessions' gh calls
   app create [--approver] [--name <n>] [--org <o>] [--port 3999] [--dir <d>]
            create crew's GitHub App (manifest flow); saves its key under --dir.
@@ -130,7 +130,7 @@ async function access(config: Config): Promise<GitHubAccess> {
 async function cmdAppCheck(config: Config): Promise<number> {
   if (!config.github.app) fail("the config names no github.app");
   const gh = await access(config);
-  const problems = permissionProblems(gh.app!.permissions);
+  const problems = permissionProblems(gh.app!.permissions, appPermissions(config));
   if (!config.agentLogins.includes(gh.login)) {
     problems.push({ level: "warning", message: `agentLogins does not list ${gh.login}, so the App's review markers will be ignored` });
   }
@@ -383,6 +383,7 @@ async function main(argv: string[]): Promise<number> {
       state: { type: "string" },
       worktrees: { type: "string" },
       slug: { type: "string" },
+      workflows: { type: "boolean", default: false },
       repo: { type: "string" },
       "unit-prefix": { type: "string" },
       runs: { type: "string", default: join(homedir(), ".local", "state", "wayfinder-agents", "runs") },
@@ -404,7 +405,7 @@ async function main(argv: string[]): Promise<number> {
   if (cmd === "app" && positionals[1] === "create") return cmdAppCreate({ ...values, port: values.port ?? "3999" });
   if (cmd === "app" && positionals[1] === "token") {
     if (!values.slug || !values.repo) fail("usage: crew app token --slug <s> --repo <owner/name>");
-    return cmdAppToken(values.slug, values.repo);
+    return cmdAppToken(values.slug, values.repo, values.workflows);
   }
   if (cmd === "work" || cmd === "review" || cmd === "sweep" || cmd === "poke") {
     const root = resolve(values.root);

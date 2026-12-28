@@ -14,8 +14,9 @@ import { githubUrl } from "./host.js";
 /**
  * The repository permissions crew's App gets: read and write code, PRs and
  * issues, read CI results. Deliberately absent: `workflows` (no agent can
- * edit CI, whatever it is talked into) and `administration` (none can change
- * branch protection). Guardrail layer 1 in design 01.
+ * edit CI, whatever it is talked into, unless the operator grants it for a
+ * role with `workflows: true`) and `administration` (none can change branch
+ * protection). Guardrail layer 1 in design 01.
  */
 export const APP_PERMISSIONS = {
   contents: "write",

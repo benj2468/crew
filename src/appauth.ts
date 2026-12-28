@@ -8,6 +8,7 @@
 import { join } from "node:path";
 import { APP_PERMISSIONS } from "./app.js";
 import type { Problem } from "./check.js";
+import { authors, type Config } from "./config.js";
 
 /** An App's credentials, as `crew app create` saved them. */
 export interface AppCredentials {
@@ -79,8 +80,13 @@ export async function installationsFor(
   return { ok: true, installations: new Map(found as [string, number][]) };
 }
 
+/** The permissions `config`'s App must have: {@link APP_PERMISSIONS}, plus `workflows` if a role may edit them. */
+export function appPermissions(config: Config): Record<string, string> {
+  return { ...APP_PERMISSIONS, ...(authors(config).some(([, r]) => r.workflows) && { workflows: "write" }) };
+}
+
 /**
- * Compare the App's live permissions with {@link APP_PERMISSIONS}. Every
+ * Compare the App's live permissions with `want`. Every
  * difference is an error: a permission crew never asked for (`workflows`,
  * `administration`, or write where read was enough) breaks guardrail layer 1,
  * and a missing one means crew cannot do its job.

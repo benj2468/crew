@@ -20,6 +20,12 @@ describe("checkProject", () => {
     expect(probs).toEqual([{ level: "error", message: expect.stringMatching(/security.*agents\/security\.md/) }]);
   });
 
+  it("errors on a role's settings file that does not exist", () => {
+    const doc = baseDoc();
+    doc.roles.backend.settings = "agents/backend.json";
+    expect(checkProject(cfg(doc), view())).toEqual([{ level: "error", message: expect.stringMatching(/backend.*agents\/backend\.json/) }]);
+  });
+
   it("warns on a gate pathspec that matches no file", () => {
     const doc = baseDoc();
     doc.gates[0].paths.push("server/tls/**");

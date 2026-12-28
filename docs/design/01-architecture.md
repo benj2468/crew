@@ -210,7 +210,8 @@ Agents act as a GitHub App installed only on the project's repos. Its tokens
 expire hourly and are refreshed by `@octokit/auth-app`. Permissions: contents,
 pull requests and issues read-write; metadata read. **No `workflows` and no
 `administration`**, so no agent can edit CI or branch protection whatever it
-is talked into.
+is talked into. The operator can grant `workflows` for a named role
+(`workflows: true`); tokens for the other roles' sessions are minted without it.
 
 Who said something is decided by **`author.login ∈ humans`**, never by the
 text. wayfinder's agents post as the owner's account and are told apart by a

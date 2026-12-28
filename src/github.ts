@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { createAppAuth } from "@octokit/auth-app";
 import { Octokit } from "@octokit/rest";
+import { APP_PERMISSIONS } from "./app.js";
 import { installationsFor, loadAppCredentials, resolveAppDir, type AppCredentials } from "./appauth.js";
 import type { Config, MergeMethod } from "./config.js";
 import { apiUrl, githubHost, tokenVars } from "./host.js";
@@ -396,13 +397,17 @@ export async function postComment(access: GitHubAccess, pr: { repo: string; numb
   await octokit.rest.issues.createComment({ owner, repo: name, issue_number: pr.number, body });
 }
 
-/** A fresh installation token for `repo`, and when it expires. */
-export async function mintInstallationToken(creds: AppCredentials, repo: string): Promise<{ token: string; expiresAt: string }> {
+/**
+ * A fresh installation token for `repo`, and when it expires. It carries
+ * {@link APP_PERMISSIONS} and no more, whatever the App has; with `workflows`,
+ * everything the App has.
+ */
+export async function mintInstallationToken(creds: AppCredentials, repo: string, workflows = false): Promise<{ token: string; expiresAt: string }> {
   const [owner, name] = repo.split("/") as [string, string];
   const asApp = new Octokit({ authStrategy: createAppAuth, auth: { appId: creds.id, privateKey: creds.privateKey }, baseUrl: apiUrl() });
   const { data: inst } = await asApp.rest.apps.getRepoInstallation({ owner, repo: name });
   const auth = createAppAuth({ appId: creds.id, privateKey: creds.privateKey, request: asApp.request });
-  const { token, expiresAt } = await auth({ type: "installation", installationId: inst.id });
+  const { token, expiresAt } = await auth({ type: "installation", installationId: inst.id, ...(!workflows && { permissions: { ...APP_PERMISSIONS } }) });
   return { token, expiresAt };
 }
 

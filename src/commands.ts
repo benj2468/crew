@@ -223,14 +223,14 @@ export async function poke(
 }
 
 /**
- * `crew app token --slug <s> --repo <owner/name>`: print an installation
+ * `crew app token --slug <s> --repo <owner/name> [--workflows]`: print an installation
  * token, from a cache while it has ten minutes left. What the sessions' gh
  * wrapper calls before every gh command.
  */
-export async function cmdAppToken(slug: string, repo: string): Promise<number> {
+export async function cmdAppToken(slug: string, repo: string, workflows = false): Promise<number> {
   const dir = join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "crew");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const path = join(dir, `token-${githubHost()}-${slug}-${repo.replace("/", "_")}.json`);
+  const path = join(dir, `token-${githubHost()}-${slug}-${repo.replace("/", "_")}${workflows ? "-workflows" : ""}.json`);
   let cache: CachedToken | null = null;
   try {
     cache = JSON.parse(readFileSync(path, "utf8")) as CachedToken;
@@ -239,7 +239,7 @@ export async function cmdAppToken(slug: string, repo: string): Promise<number> {
   }
   if (!tokenFresh(cache, Date.now())) {
     const creds = loadAppCredentials(resolveAppDir(slug, process.env, homedir()), slug, (p) => readFileSync(p, "utf8"));
-    cache = await mintInstallationToken(creds, repo);
+    cache = await mintInstallationToken(creds, repo, workflows);
     writeFileSync(path, JSON.stringify(cache), { mode: 0o600 });
     chmodSync(path, 0o600);
   }
