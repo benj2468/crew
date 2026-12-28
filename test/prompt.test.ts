@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { Bean } from "../src/dashboard/beans.js";
 import { CREW_PREAMBLE, contextBlock, parseResult, sessionSystemPrompt, systemPromptFrom, taskMessage, type Board } from "../src/prompt.js";
 import { baseDoc, cfg } from "./fixtures.js";
 
@@ -70,6 +71,34 @@ describe("contextBlock", () => {
     const text = context();
     expect(text).toContain("  #3 bug: x  {bug}");
     expect(text).not.toContain("#4 Agent log");
+  });
+
+  it("lists the open beans instead of the issues when the backlog is beans", () => {
+    const bean = (id: string, over: Partial<Bean> = {}): Bean => ({
+      id, path: ".beans/" + id + ".md", title: "feat: " + id, status: "todo", type: "feature", priority: "normal", tags: [], blockedBy: [], body: "", ...over,
+    });
+    const beans = [
+      bean("wf-done", { status: "completed" }),
+      bean("wf-no", { status: "scrapped" }),
+      bean("wf-low", { priority: "low" }),
+      bean("wf-draft", { status: "draft", title: "feat: idea\nsecond line" }),
+      bean("wf-blocked", { priority: "high", blockedBy: ["wf-low", "wf-done"] }),
+      bean("wf-bug", { type: "bug", tags: ["area::auth", "agent::backend"] }),
+    ];
+    const text = contextBlock(c, { role: "backend", board, beans, baseRef: "origin/main", baseSha: "0123456789abcdef", today: "2026-11-29" });
+    expect(text.split("\n\n").at(-1)).toBe(
+      [
+        "Open beans at origin/main (the backlog; bugs first, then by priority):",
+        "  wf-bug [todo bug, normal] feat: wf-bug  {area::auth, agent::backend}",
+        "  wf-blocked [todo feature, high] feat: wf-blocked  {} (blocked by wf-low)",
+        "  wf-draft [draft feature, normal] feat: idea second line  {}",
+        "  wf-low [todo feature, low] feat: wf-low  {}",
+      ].join("\n"),
+    );
+    expect(text).not.toContain("bug: x");
+    expect(text).not.toContain("EXTERNAL issues");
+    expect(text).not.toContain("#30");
+    expect(text).toContain("Agent log issues: backend-engineer #4");
   });
 });
 

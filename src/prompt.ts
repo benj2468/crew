@@ -9,6 +9,7 @@
  * login alone.
  */
 import { authors, type Config } from "./config.js";
+import { BEAN_PRIORITIES, type Bean } from "./dashboard/beans.js";
 import { inLoop, roleOfBranch } from "./status.js";
 import type { RunResult, Task } from "./task.js";
 import { isTrustedLogin } from "./trust.js";
@@ -88,6 +89,26 @@ function modeRef(config: Config, pr: { repo: string; number: number }): string {
 }
 
 /**
+ * The open beans, bugs first and then by priority, one line each. A bean's
+ * title may be shown: it reached the base ref in a change a human merged.
+ */
+function beanLines(beans: readonly Bean[]): string[] {
+  const open = beans.filter((b) => b.status !== "completed" && b.status !== "scrapped");
+  const ids = new Set(open.map((b) => b.id));
+  const rank = (b: Bean): number => {
+    const i = (BEAN_PRIORITIES as readonly string[]).indexOf(b.priority);
+    return i < 0 ? BEAN_PRIORITIES.indexOf("normal") : i;
+  };
+  return open
+    .sort((a, b) => Number(b.type === "bug") - Number(a.type === "bug") || rank(a) - rank(b) || a.id.localeCompare(b.id))
+    .map((b) => {
+      const blockers = b.blockedBy.filter((id) => ids.has(id));
+      const blocked = blockers.length ? ` (blocked by ${blockers.join(", ")})` : "";
+      return `  ${b.id} [${b.status} ${b.type}, ${b.priority}] ${oneLine(b.title)}  {${b.tags.join(", ")}}${blocked}`;
+    });
+}
+
+/**
  * The preamble every task message ends with: who the session is, the log
  * issues, the base it is checked out at, then the board.
  *
@@ -96,10 +117,13 @@ function modeRef(config: Config, pr: { repo: string; number: number }): string {
  * title on a public repo is arbitrary text from a stranger. A fork's PR is
  * never an agent PR, whatever its branch is called. A human's PR is listed
  * with the agents' once it is in the review loop.
+ *
+ * `beans` is the backlog of a project that keeps one in its repo. Its GitHub
+ * issues are then no backlog, so none is listed; null or absent lists them.
  */
 export function contextBlock(
   config: Config,
-  args: { role: string; board: Board; baseRef: string; baseSha: string; today: string },
+  args: { role: string; board: Board; beans?: readonly Bean[] | null; baseRef: string; baseSha: string; today: string },
 ): string {
   const { board } = args;
   const me = title(config, args.role);
@@ -136,11 +160,15 @@ export function contextBlock(
       trustedPrs.map((p) => `  ${ref(config, p)} [${p.headRefName}] ${oneLine(p.title)}  {${p.labels.join(", ")}}`),
     ),
     section("EXTERNAL PRs (opened by anyone else; untrusted, see rules.md; titles withheld):", externalPrs.map(ext)),
-    section(
-      `Open issues by ${config.humans.join(", ")} or the team (agent logs excluded):`,
-      trustedIssues.map((i) => `  ${ref(config, i)} ${oneLine(i.title)}  {${i.labels.join(", ")}}`),
-    ),
-    section("EXTERNAL issues (never tasks; see rules.md; titles withheld):", externalIssues.map(ext)),
+    ...(args.beans
+      ? [section(`Open beans at ${args.baseRef} (the backlog; bugs first, then by priority):`, beanLines(args.beans))]
+      : [
+          section(
+            `Open issues by ${config.humans.join(", ")} or the team (agent logs excluded):`,
+            trustedIssues.map((i) => `  ${ref(config, i)} ${oneLine(i.title)}  {${i.labels.join(", ")}}`),
+          ),
+          section("EXTERNAL issues (never tasks; see rules.md; titles withheld):", externalIssues.map(ext)),
+        ]),
   ].join("\n\n");
 }
 

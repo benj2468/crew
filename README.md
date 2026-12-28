@@ -298,7 +298,7 @@ journalctl --user -u crew -f
 
 | To | Do this |
 |---|---|
-| Give the team work | Open an issue. The starter prompts take issues opened by a login in `humans` or by the team, bugs first. |
+| Give the team work | Open an issue. The starter prompts take issues opened by a login in `humans` or by the team, bugs first. If the repo has a `.beans.yml`, its backlog is [beans](https://github.com/hmans/beans) instead: merge a bean, and the task message lists the open beans and no issues. |
 | Correct a PR | Comment on it. With `poke` scheduled, its author starts within minutes. |
 | Get your own PR reviewed | Add `crew::needs-review`, on any branch of the repo. crew adds it to the PRs it opens itself. On a role's branch that role answers the review; on any other, you do, and a push queues the next round. |
 | Ask a role for its view | Comment with the first line `<!-- crew-review-request role=<role> -->`. |
