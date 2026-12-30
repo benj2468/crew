@@ -299,7 +299,14 @@ says too little, or the prompt lets the role wander.
     finishes after its turn has ended and starts a turn of its own, where
     nobody answers a prompt or the guard and every call is refused (wayfinder
     #395's review was lost that way). Foreground Bash may instead run as long
-    as the session (`BASH_MAX_TIMEOUT_MS` is its `runTimeout`).
+    as the session (`BASH_MAX_TIMEOUT_MS` is its `runTimeout`), but not into
+    its wrap-up time: the last quarter of `runTimeout`, at most 15 min. The
+    guard refuses a call whose `timeout` (default 2 min) would run past that
+    point, and once it is reached every tool result carries a note to commit,
+    push and end. If the session is still stopped unfinished, crew commits
+    and pushes its worktree to the role's branch (else `<prefix>wip-<run>`)
+    and puts where at the top of that role's next work task (wayfinder's ml
+    turn of 2026-12-30 lost 90 min of sim work to the timeout).
 - **`strictMcpConfig: true`** with only crew's in-process MCP server
   (`createSdkMcpServer`), so a session does not inherit the operator's
   claude.ai connectors (mail, drive, calendar). wayfinder hit exactly this.

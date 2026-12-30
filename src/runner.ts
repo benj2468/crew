@@ -8,10 +8,10 @@
  * `<state>/runs/<date>/<HHMMSS>-<cmd>/` in the layout the dashboard reads.
  */
 import { execFileSync } from "node:child_process";
-import { appendFileSync, createWriteStream, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { authors, promptFiles, type Config, type MergeMethod } from "./config.js";
+import { authors, branchPrefixFor, promptFiles, type Config, type MergeMethod } from "./config.js";
 import {
   botIdentity,
   configAccess,
@@ -82,6 +82,41 @@ export function beansAt(root: string, ref: string): Bean[] | null {
   const settings = at.readFile(".beans.yml");
   if (settings === null) return null;
   return listBeans(at.files("").map((f) => f.path), (p) => at.readFile(p), beansSettings(settings).dir);
+}
+
+/**
+ * Push what a session that did not finish left in its worktree, so its role
+ * can pick it up next turn: uncommitted changes as a `wip:` commit, then
+ * HEAD to the branch checked out if it is one of the role's (else, or if
+ * that push is refused, to `<prefix>wip-<stamp>`). Null when there is nothing
+ * past `base`.
+ *
+ * @throws when git fails (a push the remote refuses on both branches).
+ */
+export function salvageWorktree(
+  wt: string,
+  o: { base: string; prefix: string; stamp: string; message: string; env: Record<string, string> },
+): { branch: string; sha: string } | null {
+  const run = (...args: string[]) =>
+    execFileSync("git", ["-C", wt, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: o.env }).trim();
+  if (run("status", "--porcelain")) {
+    run("add", "-A");
+    // --no-verify: a hook (a formatter, a build) could outlast what is left of the turn.
+    run("commit", "-q", "--no-verify", "-m", o.message);
+  }
+  const sha = run("rev-parse", "HEAD");
+  if (run("rev-list", "--count", `${o.base}..HEAD`) === "0") return null;
+  const current = run("branch", "--show-current");
+  const wip = `${o.prefix}wip-${o.stamp}`;
+  for (const branch of current.startsWith(o.prefix) ? [current, wip] : [wip]) {
+    try {
+      run("push", "-q", "origin", `HEAD:refs/heads/${branch}`);
+      return { branch, sha };
+    } catch (e) {
+      if (branch === wip) throw e;
+    }
+  }
+  return null;
 }
 
 /** A run in progress: the loop's ports, plus where it logs. */
@@ -253,7 +288,13 @@ export class Run implements LoopPorts {
 
     const board = await fetchBoard(this.#access, config);
     const today = new Date().toISOString().slice(0, 10);
-    const message = taskMessage(config, task, contextBlock(config, { role, board, beans: beansAt(root, this.#baseSha), baseRef: ref, baseSha: this.#baseSha, today }));
+    let message = taskMessage(config, task, contextBlock(config, { role, board, beans: beansAt(root, this.#baseSha), baseRef: ref, baseSha: this.#baseSha, today }));
+    // A salvage note from this role's last turn that ran out: its next own turn continues that work.
+    const notePath = join(this.opts.stateDir, "unfinished", `${role}.md`);
+    if (task.mode === "work" && existsSync(notePath)) {
+      message = `${readFileSync(notePath, "utf8").trim()}\n\n${message}`;
+      rmSync(notePath);
+    }
     const system = sessionSystemPrompt(promptFiles(config, role).map((f) => showAt(root, ref, f.path)));
 
     const stem = join(this.runDir, sessionStem(new Date(), title));
@@ -314,7 +355,34 @@ export class Run implements LoopPorts {
     if (allowed || denied) this.log(`${title}: crew answered ${allowed + denied} permission prompt(s): ${allowed} allowed, ${denied} denied`);
     const resultLine = (outcome.finalText ?? "").split("\n").filter((l) => l.startsWith("RESULT:")).at(-1) ?? null;
     this.log(endLine(title, outcome.exit, outcome.costUsd, resultLine));
+    if (outcome.exit !== 0 && r.kind === "author" && !readOnly) this.#salvage(role, wt, identity, stem, outcome.error ?? "it failed");
     return parseResult(outcome.finalText ?? "");
+  }
+
+  /** After an author's session failed: push its worktree and leave its next work turn a note saying where. */
+  #salvage(role: string, wt: string, identity: SessionIdentity, stem: string, why: string): void {
+    const title = this.opts.config.roles[role]!.title ?? role;
+    try {
+      const pushed = salvageWorktree(wt, {
+        base: this.#baseSha,
+        prefix: branchPrefixFor(this.opts.config, role),
+        stamp: stem.split("/").slice(-2).join("-").replace(/[^A-Za-z0-9-]/g, "-"),
+        message: `wip: ${title}'s turn ended unfinished (${why})`,
+        env: sessionEnv(process.env, identity),
+      });
+      if (!pushed) return;
+      this.log(`${title}: salvaged its unfinished work to ${pushed.branch} (${pushed.sha.slice(0, 8)})`);
+      mkdirSync(join(this.opts.stateDir, "unfinished"), { recursive: true });
+      writeFileSync(
+        join(this.opts.stateDir, "unfinished", `${role}.md`),
+        `Unfinished from your last turn: it ended before you were done (${why}). crew pushed what your worktree held ` +
+          `to \`${pushed.branch}\` (${pushed.sha.slice(0, 8)}); anything uncommitted is its last, \`wip:\` commit. ` +
+          `Unless something on the board needs you more, continue it: \`git fetch origin ${pushed.branch} && git switch ${pushed.branch}\`, ` +
+          `then finish it in smaller steps than last time, pushing as you go.\n`,
+      );
+    } catch (e) {
+      this.log(`${title}: could not salvage its worktree: ${(e as Error).message.split("\n", 1)[0]}`);
+    }
   }
 }
 

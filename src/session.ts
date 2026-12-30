@@ -65,11 +65,40 @@ export function durationMs(d: string): number {
   return Number(m[1]) * { s: 1_000, m: 60_000, h: 3_600_000 }[m[2] as "s" | "m" | "h"];
 }
 
+/** How long before its timeout a session is told to wrap up: a quarter of it, at most 15 min. */
+export function wrapUpMs(timeoutMs: number): number {
+  return Math.min(15 * 60_000, Math.floor(timeoutMs / 4));
+}
+
+/** What a session is told on every tool call once it is in its wrap-up time. */
+export function wrapUpNote(msLeft: number): string {
+  return (
+    `crew: this turn ends in ${Math.max(0, Math.round(msLeft / 60_000))} min, and crew stops it then. Start nothing new. ` +
+    `Commit what you have, push it to your branch, open or update its PR (a draft if it is unfinished) saying what is ` +
+    `done and what is left, and end with your RESULT line. Work you do not push is kept only as crew's salvage push.`
+  );
+}
+
+/**
+ * Why a Bash call must not run, or null: it may run (its `timeout`, else
+ * Claude Code's 2 min default) past the wrap-up point, or, once there, past
+ * a minute before the session is stopped.
+ */
+export function bashOverrun(timeout: unknown, now: number, softAt: number, hardAt: number): string | null {
+  const asked = typeof timeout === "number" ? timeout : 120_000;
+  const left = Math.max(30_000, (now < softAt ? softAt : hardAt - 60_000) - now);
+  if (asked <= left) return null;
+  const what = now < softAt ? "before this turn must wrap up" : "before crew stops this turn";
+  return `This call may run ${Math.ceil(asked / 60_000)} min, but only ${Math.floor(left / 60_000)} min are left ${what}. Pass a timeout of at most ${left} ms, or run a smaller job.`;
+}
+
 /** Run one session to completion (or its timeout) and report how it ended. Never throws for a session failure. */
 export async function runSession(spec: SessionSpec): Promise<SessionOutcome> {
   const out: SessionOutcome = { exit: 1, costUsd: null, finalText: null, mcpServers: [], denials: 0, prompts: { allowed: 0, denied: 0 } };
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), spec.timeoutMs);
+  const hardAt = Date.now() + spec.timeoutMs;
+  const softAt = hardAt - wrapUpMs(spec.timeoutMs);
 
   // Stopped (systemd stops the unit, or ^C): stop the whole session, which
   // runs in a scope of its own and would otherwise outlive crew, then exit
@@ -87,9 +116,15 @@ export async function runSession(spec: SessionSpec): Promise<SessionOutcome> {
   const guard: HookCallback = async (input) => {
     if (input.hook_event_name !== "PreToolUse") return {};
     const reason = checkToolCall(spec.policy, input.tool_name, input.tool_input);
-    if (reason === null) return {};
-    out.denials++;
-    return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } };
+    if (reason !== null) out.denials++;
+    // Not a policy refusal: a call that would run into the wrap-up time, which the session can retry shorter.
+    const late = reason ?? (input.tool_name === "Bash" ? bashOverrun((input.tool_input as { timeout?: unknown }).timeout, Date.now(), softAt, hardAt) : null);
+    if (late === null) return {};
+    return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: late } };
+  };
+  const clock: HookCallback = async (input) => {
+    if (input.hook_event_name !== "PostToolUse" || Date.now() < softAt) return {};
+    return { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: wrapUpNote(hardAt - Date.now()) } };
   };
 
   try {
@@ -110,7 +145,7 @@ export async function runSession(spec: SessionSpec): Promise<SessionOutcome> {
         ...(spec.executable && { pathToClaudeCodeExecutable: spec.executable }),
         env: spec.env,
         abortController: abort,
-        hooks: { PreToolUse: [{ hooks: [guard], onFailure: "block" }] },
+        hooks: { PreToolUse: [{ hooks: [guard], onFailure: "block" }], PostToolUse: [{ hooks: [clock] }] },
         // Nobody answers a prompt in an unattended session: crew does.
         canUseTool: async (toolName, input) => {
           const answer = answerPrompt(spec.policy, toolName, input);
