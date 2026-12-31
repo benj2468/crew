@@ -101,6 +101,12 @@ const reviewer = z.object({
   kind: z.literal("reviewer"),
   prompt: z.string(),
   model: z.string(),
+  /**
+   * The model for a review after a PR's first round, when it touches no gate:
+   * checking that requested changes were made needs less than the first read.
+   * Default: `model`.
+   */
+  reReviewModel: z.string().optional(),
   budgetUsd: z.number().positive().optional(),
   title: z.string().optional(),
 });

@@ -219,6 +219,8 @@ there.
 - **`budgetUsd`** caps one session, at API prices. On a Claude subscription it is
   an estimate, not a charge. One run can hold several sessions: the author's,
   then each review and response.
+- **`reReviewModel`** (reviewer only) runs review rounds after the first on a
+  cheaper model, for a PR that touches no gate.
 - **Start with one author.** Add a second when there is a clear second lane.
 - If builds need a shell such as a Nix devShell, set
   `env: {enter: "nix develop {worktree} --command"}`.

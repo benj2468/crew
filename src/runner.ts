@@ -59,6 +59,12 @@ export interface RunOptions {
 /** How long a run waits out one GitHub rate limit before failing: nobody asks again for it until its next slot. */
 export const RATE_LIMIT_WAIT_MS = 10 * 60_000;
 
+/** The model a session runs on: the reviewer's `reReviewModel` for an ungated review past round 1. */
+export function sessionModel(r: Config["roles"][string], task: Task): string {
+  if (r.kind === "reviewer" && r.reReviewModel && task.mode === "review" && task.round > 1 && task.gates.length === 0) return r.reReviewModel;
+  return r.model;
+}
+
 /** Free space (GB) below which a session's next tool call first clears the build caches. */
 export const MID_SESSION_PRUNE_GB = 5;
 
@@ -306,6 +312,7 @@ export class Run implements LoopPorts {
           ? task.role
           : task.author;
     const r = config.roles[role]!;
+    const model = sessionModel(r, task);
     const title = r.title ?? role;
     // Again before each session: a review run can last hours and fill the disk itself.
     this.#ensureDisk();
@@ -324,7 +331,7 @@ export class Run implements LoopPorts {
 
     const stem = join(this.runDir, sessionStem(new Date(), title));
     writeFileSync(`${stem}.task`, message + "\n");
-    this.log(startLine(title, r.model, message.split("\n", 1)[0]!));
+    this.log(startLine(title, model, message.split("\n", 1)[0]!));
 
     const readOnly = task.mode === "peer-review";
     const identity = { ...this.#identity };
@@ -340,7 +347,7 @@ export class Run implements LoopPorts {
       cwd: wt,
       systemPrompt: system,
       prompt: message,
-      model: r.model,
+      model,
       ...(r.budgetUsd !== undefined && { budgetUsd: r.budgetUsd }),
       timeoutMs: durationMs(config.limits.runTimeout),
       env: sessionEnv(process.env, identity),

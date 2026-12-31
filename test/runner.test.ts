@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { beansAt, salvageWorktree } from "../src/runner.js";
+import { beansAt, salvageWorktree, sessionModel } from "../src/runner.js";
 
 let dir: string;
 const git = (...args: string[]) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { stdio: "pipe" });
@@ -74,5 +74,20 @@ describe("salvageWorktree", () => {
     writeFileSync(join(dir, "b.py"), "y\n");
     commit();
     expect(salvageWorktree(dir, { ...o(base), stamp: "s2" })?.branch).toBe("agent/ml/wip-s2");
+  });
+});
+
+describe("sessionModel", () => {
+  const reviewer = { kind: "reviewer" as const, prompt: "p", model: "fable", reReviewModel: "opus" };
+  const pr = { number: 1, branch: "b" } as never;
+  const review = (round: number, gates: string[] = []) =>
+    ({ mode: "review", pr, author: "a", round, restarts: 0, head: "h", gates }) as const;
+
+  it("uses reReviewModel only for an ungated review past round 1", () => {
+    expect(sessionModel(reviewer, review(1))).toBe("fable");
+    expect(sessionModel(reviewer, review(2))).toBe("opus");
+    expect(sessionModel(reviewer, review(2, ["keys"]))).toBe("fable");
+    expect(sessionModel(reviewer, { mode: "sweep" })).toBe("fable");
+    expect(sessionModel({ ...reviewer, reReviewModel: undefined }, review(3))).toBe("fable");
   });
 });
