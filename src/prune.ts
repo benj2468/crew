@@ -81,6 +81,25 @@ export function pruneCaches(config: Config, worktrees: string, sharedRoot?: stri
 }
 
 /**
+ * {@link pruneCaches} when under `belowGb` is free at `at`. The caller holds the lock.
+ *
+ * @returns what was cleared and the free space before and after, or null when nothing was.
+ */
+export function pruneWhenBelow(
+  belowGb: number,
+  at: string,
+  config: Config,
+  worktrees: string,
+  sharedRoot?: string,
+  free: (path: string) => number = freeGbAt,
+): { removed: string[]; beforeGb: number; afterGb: number } | null {
+  const beforeGb = free(at);
+  if (beforeGb >= belowGb) return null;
+  const removed = pruneCaches(config, worktrees, sharedRoot);
+  return removed.length === 0 ? null : { removed, beforeGb, afterGb: free(at) };
+}
+
+/**
  * Remove `dirs` holding the lock at `lock`, unless a run has it. Needs no free
  * space, so it works on a full disk, where no run gets far enough to prune.
  *

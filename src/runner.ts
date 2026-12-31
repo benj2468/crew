@@ -31,7 +31,7 @@ import { GitRef } from "./dashboard/project.js";
 import { githubHost } from "./host.js";
 import type { LoopPorts } from "./loop.js";
 import type { PrRef } from "./plan.js";
-import { freeGbAt, pruneCaches } from "./prune.js";
+import { freeGbAt, pruneCaches, pruneWhenBelow } from "./prune.js";
 import { linkShared } from "./shared.js";
 import { contextBlock, parseResult, sessionSystemPrompt, taskMessage } from "./prompt.js";
 import { endLine, findOnPath, ghWrapperScript, gitEnv, loopLogLine, runDirFor, sessionEnv, sessionStem, startLine, type SessionIdentity } from "./runtime.js";
@@ -58,6 +58,9 @@ export interface RunOptions {
 
 /** How long a run waits out one GitHub rate limit before failing: nobody asks again for it until its next slot. */
 export const RATE_LIMIT_WAIT_MS = 10 * 60_000;
+
+/** Free space (GB) below which a session's next tool call first clears the build caches. */
+export const MID_SESSION_PRUNE_GB = 5;
 
 const git = (dir: string, ...args: string[]) =>
   execFileSync("git", ["-C", dir, ...args], {
@@ -256,6 +259,28 @@ export class Run implements LoopPorts {
     if (freeGb < minFree) throw new Error(`only ${freeGb.toFixed(1)}G free under ${wtParent} (< ${minFree}G); free space first`);
   }
 
+  /**
+   * Clear the build caches mid-session when under {@link MID_SESSION_PRUNE_GB}
+   * is free. Runs from the session's PreToolUse hook, so no tool call of this
+   * session is running; the run lock keeps every other session out. A build the
+   * agent left running in the background may fail and need re-running.
+   *
+   * @returns a note for the agent when caches were cleared, else null.
+   */
+  #pruneMidSession(): string | null {
+    const { config, stateDir, worktrees } = this.opts;
+    if (!config.env.prune) return null;
+    const wtParent = dirname(worktrees.replaceAll("{role}", "x"));
+    const r = pruneWhenBelow(MID_SESSION_PRUNE_GB, wtParent, config, worktrees, join(stateDir, "shared"));
+    if (!r) return null;
+    const [before, after] = [r.beforeGb.toFixed(1), r.afterGb.toFixed(1)];
+    this.log(`mid-session: only ${before}G free: cleared ${r.removed.length} build cache(s), now ${after}G`);
+    return (
+      `crew: the disk was nearly full (${before}G free), so crew cleared the build caches (now ${after}G free). ` +
+      `The next build starts from scratch, and a build you left running in the background may have failed: re-run it.`
+    );
+  }
+
   /** Reset a role's worktree to the base, keeping untracked-ignored caches (target/, .venv). */
   #worktree(role: string): string {
     const wt = this.opts.worktrees.replaceAll("{role}", role);
@@ -327,6 +352,7 @@ export class Run implements LoopPorts {
         ...(identity.binDir && { binDir: identity.binDir }),
       },
       ...(settingsPath && { settingsPath }),
+      lowDisk: () => this.#pruneMidSession(),
       ...(process.env.CREW_CLAUDE_PATH && { executable: process.env.CREW_CLAUDE_PATH }),
       ...(process.env.CREW_CLAUDE_PLUGINS && { plugins: process.env.CREW_CLAUDE_PLUGINS.split(":") }),
       policy: {

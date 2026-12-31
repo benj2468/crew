@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { expandDirGlob, pruneCaches, removeUnderLock } from "../src/prune.js";
+import { expandDirGlob, pruneCaches, pruneWhenBelow, removeUnderLock } from "../src/prune.js";
 import { baseDoc, cfg } from "./fixtures.js";
 
 function tree(paths: string[]): string {
@@ -79,5 +79,26 @@ describe("removeUnderLock", () => {
     expect(removeUnderLock(lock, [join(root, "target/debug")])).toBe(true);
     expect(existsSync(join(root, "target/debug"))).toBe(false);
     expect(existsSync(join(root, "src/f"))).toBe(true);
+  });
+});
+
+describe("pruneWhenBelow", () => {
+  const doc = baseDoc();
+  doc.env = { prune: { belowGb: 15, dirs: ["target/*/incremental"] } };
+  const c = cfg(doc);
+
+  it("clears only when under the threshold, reporting before and after", () => {
+    const root = tree(["wt-backend/target/debug/incremental"]);
+    const wts = join(root, "wt-{role}");
+    expect(pruneWhenBelow(5, root, c, wts, undefined, () => 5)).toBeNull();
+    expect(existsSync(join(root, "wt-backend/target/debug/incremental"))).toBe(true);
+    const free = [4, 9];
+    expect(pruneWhenBelow(5, root, c, wts, undefined, () => free.shift()!)).toEqual({
+      removed: [join(root, "wt-backend/target/debug/incremental")],
+      beforeGb: 4,
+      afterGb: 9,
+    });
+    // Nothing left to clear: null, so the agent is not told again.
+    expect(pruneWhenBelow(5, root, c, wts, undefined, () => 1)).toBeNull();
   });
 });

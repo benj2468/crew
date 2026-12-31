@@ -38,6 +38,11 @@ export interface SessionSpec {
   transcript: WriteStream;
   /** Receives the session process's stderr. */
   stderr: WriteStream;
+  /**
+   * Called before every tool call: clears build caches if the disk is nearly
+   * full, and returns a note for the agent when it did, else null.
+   */
+  lowDisk?: () => string | null;
 }
 
 /** How a session ended. */
@@ -113,8 +118,10 @@ export async function runSession(spec: SessionSpec): Promise<SessionOutcome> {
   process.once("SIGTERM", onStop);
   process.once("SIGINT", onStop);
 
+  let diskNote: string | null = null;
   const guard: HookCallback = async (input) => {
     if (input.hook_event_name !== "PreToolUse") return {};
+    diskNote = spec.lowDisk?.() ?? diskNote;
     const reason = checkToolCall(spec.policy, input.tool_name, input.tool_input);
     if (reason !== null) out.denials++;
     // Not a policy refusal: a call that would run into the wrap-up time, which the session can retry shorter.
@@ -123,8 +130,11 @@ export async function runSession(spec: SessionSpec): Promise<SessionOutcome> {
     return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: late } };
   };
   const clock: HookCallback = async (input) => {
-    if (input.hook_event_name !== "PostToolUse" || Date.now() < softAt) return {};
-    return { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: wrapUpNote(hardAt - Date.now()) } };
+    if (input.hook_event_name !== "PostToolUse") return {};
+    const notes = [diskNote, Date.now() < softAt ? null : wrapUpNote(hardAt - Date.now())].filter((n) => n !== null);
+    diskNote = null;
+    if (notes.length === 0) return {};
+    return { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: notes.join("\n") } };
   };
 
   try {
