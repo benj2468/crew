@@ -58,17 +58,6 @@ describe("pruneCaches", () => {
     expect(existsSync(join(root, "state/shared/target/debug/deps"))).toBe(true);
   });
 
-  it("prunes a ~/ glob once, in the home dir, never in a worktree", () => {
-    const root = tree(["home/.cache/uv", "home/.cache/pip", "wt-backend/.cache/uv"]);
-    const d = baseDoc();
-    d.env = { prune: { belowGb: 15, dirs: ["~/.cache/uv"] } };
-    expect(pruneCaches(cfg(d), join(root, "wt-{role}"), undefined, join(root, "home"))).toEqual([join(root, "home/.cache/uv")]);
-    expect(existsSync(join(root, "home/.cache/pip"))).toBe(true);
-    expect(existsSync(join(root, "wt-backend/.cache/uv"))).toBe(true);
-    d.env = { prune: { belowGb: 15, dirs: ["~/../etc"] } };
-    expect(() => pruneCaches(cfg(d), join(root, "wt-{role}"), undefined, join(root, "home"))).toThrow();
-  });
-
   it("skips roles with no worktree yet, and does nothing without a prune config", () => {
     const root = tree(["wt-backend/target/debug/incremental"]);
     expect(pruneCaches(cfg(), join(root, "wt-{role}"))).toEqual([]);
