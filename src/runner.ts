@@ -267,9 +267,9 @@ export class Run implements LoopPorts {
 
   /**
    * Clear the build caches mid-session when under {@link MID_SESSION_PRUNE_GB}
-   * is free. Runs from the session's PreToolUse hook, so no tool call of this
-   * session is running; the run lock keeps every other session out. A build the
-   * agent left running in the background may fail and need re-running.
+   * is free. Runs before each tool call and every 30 s, so it can clear the
+   * caches under a running build: that build would have hit a full disk anyway,
+   * and must be re-run. The run lock keeps every other session out.
    *
    * @returns a note for the agent when caches were cleared, else null.
    */
@@ -283,7 +283,7 @@ export class Run implements LoopPorts {
     this.log(`mid-session: only ${before}G free: cleared ${r.removed.length} build cache(s), now ${after}G`);
     return (
       `crew: the disk was nearly full (${before}G free), so crew cleared the build caches (now ${after}G free). ` +
-      `The next build starts from scratch, and a build you left running in the background may have failed: re-run it.`
+      `A build that was running may have failed: re-run it (it starts from scratch).`
     );
   }
 

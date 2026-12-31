@@ -39,7 +39,7 @@ export interface SessionSpec {
   /** Receives the session process's stderr. */
   stderr: WriteStream;
   /**
-   * Called before every tool call: clears build caches if the disk is nearly
+   * Called before every tool call and every 30 s: clears build caches if the disk is nearly
    * full, and returns a note for the agent when it did, else null.
    */
   lowDisk?: () => string | null;
@@ -62,6 +62,9 @@ export interface SessionOutcome {
   /** Why it failed, when it did. */
   error?: string;
 }
+
+/** How often a session's disk is checked between tool calls. */
+const DISK_POLL_MS = 30_000;
 
 /** Parse a `90m`-style duration (as `limits.runTimeout`) into milliseconds. */
 export function durationMs(d: string): number {
@@ -119,6 +122,12 @@ export async function runSession(spec: SessionSpec): Promise<SessionOutcome> {
   process.once("SIGINT", onStop);
 
   let diskNote: string | null = null;
+  // Also between tool calls: one cargo build can fill the disk on its own.
+  const diskTimer = spec.lowDisk && setInterval(() => (diskNote = spec.lowDisk!() ?? diskNote), DISK_POLL_MS);
+  // A full disk must not crash crew mid-session (it then records no outcome): lose the lines instead.
+  for (const [name, stream] of [["transcript", spec.transcript], ["stderr", spec.stderr]] as const) {
+    stream.on("error", (e) => process.stderr.write(`crew: session ${name} log failed: ${e.message}\n`));
+  }
   const guard: HookCallback = async (input) => {
     if (input.hook_event_name !== "PreToolUse") return {};
     diskNote = spec.lowDisk?.() ?? diskNote;
@@ -190,6 +199,7 @@ export async function runSession(spec: SessionSpec): Promise<SessionOutcome> {
     out.exit = 1;
   } finally {
     clearTimeout(timer);
+    if (diskTimer) clearInterval(diskTimer);
     process.off("SIGTERM", onStop);
     process.off("SIGINT", onStop);
     // The session is over: stop its scope, so nothing it started outlives it
