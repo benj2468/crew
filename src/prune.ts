@@ -11,6 +11,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { readdirSync, rmSync, statfsSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import picomatch from "picomatch";
 import type { Config } from "./config.js";
@@ -51,10 +52,11 @@ export function freeGbAt(path: string): number {
 /**
  * The `env.prune.dirs` that exist in each role's worktree (`worktrees` with
  * `{role}` substituted) and in `sharedRoot` (the dirs the worktrees share
- * through symlinks, which globbing a worktree does not follow). None when the
- * config names no caches.
+ * through symlinks, which globbing a worktree does not follow). A `~/` glob
+ * names a cache in the run user's `home` instead (uv's, say, which every role
+ * shares), matched once. None when the config names no caches.
  */
-export function cacheDirs(config: Config, worktrees: string, sharedRoot?: string): string[] {
+export function cacheDirs(config: Config, worktrees: string, sharedRoot?: string, home = homedir()): string[] {
   const prune = config.env.prune;
   if (!prune) return [];
   const found: string[] = [];
@@ -67,15 +69,18 @@ export function cacheDirs(config: Config, worktrees: string, sharedRoot?: string
       continue;
     }
     for (const pattern of prune.dirs) {
-      found.push(...expandDirGlob(wt, pattern));
+      if (!pattern.startsWith("~/")) found.push(...expandDirGlob(wt, pattern));
     }
+  }
+  for (const pattern of prune.dirs) {
+    if (pattern.startsWith("~/")) found.push(...expandDirGlob(home, pattern.slice(2)));
   }
   return found;
 }
 
 /** Remove the {@link cacheDirs}, and return them. The caller holds the lock. */
-export function pruneCaches(config: Config, worktrees: string, sharedRoot?: string): string[] {
-  const dirs = cacheDirs(config, worktrees, sharedRoot);
+export function pruneCaches(config: Config, worktrees: string, sharedRoot?: string, home?: string): string[] {
+  const dirs = cacheDirs(config, worktrees, sharedRoot, home);
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
   return dirs;
 }
