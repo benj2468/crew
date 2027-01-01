@@ -20,6 +20,8 @@ describe("describeCron", () => {
     expect(describeCron("*/3 * * * *")).toBe("every 3 minutes");
     expect(describeCron("30 23 * * *")).toBe("daily at 23:30");
     expect(describeCron("5 9 * * 1-5")).toBe("weekdays at 09:05");
+    expect(describeCron("10 1-23/2 * * *")).toBe("every 2 hours at :10 (01:10 to 23:10)");
+    expect(describeCron("0 */6 * * *")).toBe("every 6 hours at :00 (00:00 to 18:00)");
   });
 
   it("falls back to the expression for anything else", () => {

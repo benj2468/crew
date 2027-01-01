@@ -11,7 +11,7 @@ export { nextRun };
 
 const pad2 = (n: number) => String(n).padStart(2, "0");
 
-/** A cron expression in words: `every hour at :20`, `daily at 23:30`; else `cron <expr>`. */
+/** A cron expression in words: `every hour at :20`, `every 2 hours at :10 (01:10 to 23:10)`, `daily at 23:30`; else `cron <expr>`. */
 export function describeCron(expr: string): string {
   const f = expr.trim().split(/\s+/);
   if (f.length === 5) {
@@ -21,6 +21,13 @@ export function describeCron(expr: string): string {
     let m: RegExpExecArray | null;
     if (restAny && dow === "*" && h === "*" && (m = /^\*\/(\d+)$/.exec(mi))) return `every ${m[1]} minutes`;
     if (restAny && dow === "*" && h === "*" && num(mi)) return Number(mi) === 0 ? "every hour on the hour" : `every hour at :${pad2(Number(mi))}`;
+    if (restAny && dow === "*" && num(mi) && (m = /^(\*|\d+)(?:-(\d+))?\/(\d+)$/.exec(h))) {
+      const step = Number(m[3]);
+      const from = m[1] === "*" ? 0 : Number(m[1]);
+      const to = from + Math.floor(((m[2] !== undefined ? Number(m[2]) : 23) - from) / step) * step;
+      const t = (hh: number) => `${pad2(hh)}:${pad2(Number(mi))}`;
+      if (step > 1 && to > from) return `every ${step} hours at :${pad2(Number(mi))} (${t(from)} to ${t(to)})`;
+    }
     if (restAny && num(h) && num(mi)) {
       const time = `${pad2(Number(h))}:${pad2(Number(mi))}`;
       if (dow === "*") return `daily at ${time}`;
