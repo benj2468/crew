@@ -21,9 +21,9 @@ export type MergeMethod = (typeof MERGE_METHODS)[number];
 
 /**
  * Commands that may appear in `schedule:` besides author role names. `review`,
- * `sweep` and `poke` are run by the orchestrator, not tied to one role.
+ * `sweep`, `retro` and `poke` are run by the orchestrator, not tied to one role.
  */
-export const SCHEDULED_COMMANDS = ["review", "sweep", "poke"] as const;
+export const SCHEDULED_COMMANDS = ["review", "sweep", "retro", "poke"] as const;
 
 /** The parsed, defaulted configuration. */
 export type Config = z.infer<typeof ConfigSchema>;
@@ -205,6 +205,13 @@ export const ConfigSchema = z.object({
    * or one of {@link SCHEDULED_COMMANDS}. `crew service` runs them.
    */
   schedule: z.record(z.string(), z.string()).default({}),
+  /**
+   * The team's retro (`crew retro`, usually weekly in `schedule:`): an author
+   * role reads what the last `days` of runs show went wrong and fixes the
+   * cause in the role prompts or this file, or files what only crew can fix.
+   * Pick the role whose lane owns them (wayfinder: infra).
+   */
+  retro: z.object({ role: roleName, days: z.number().int().positive().default(7) }).optional(),
   env: z
     .object({
       /** Command prefix every session runs under; `{worktree}` is substituted. */
@@ -290,6 +297,8 @@ function crossReferenceErrors(config: Config): string[] {
       errors.push(`schedule.${key}: "${expr}" is not a five-field cron expression crew can run`);
     }
   }
+  if (config.retro && !authorNames.has(config.retro.role)) errors.push(`retro.role: ${config.retro.role} is not an author role`);
+  if (config.schedule.retro && !config.retro) errors.push("schedule.retro: needs a retro: section naming the role that runs it");
   for (const [where, spec] of pathspecsOf(config)) {
     try {
       parsePathspec(spec, config.repos);

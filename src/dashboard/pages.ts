@@ -206,7 +206,7 @@ ${quiet ? html`<p class="turn quiet">${st.fatal ? "stopped on an error" : "no se
 /** Whose turn a run was: `ml's turn`, or what the command was. */
 function runTitle(command: string): string {
   const role = /^work-(.+)$/.exec(command)?.[1];
-  return role ? `${role}'s turn` : command === "review" ? "Review pass" : command === "sweep" ? "Reviewer's sweep" : command;
+  return role ? `${role}'s turn` : command === "review" ? "Review pass" : command === "sweep" ? "Reviewer's sweep" : command === "retro" ? "Team retro" : command;
 }
 
 const RUN_HELP =

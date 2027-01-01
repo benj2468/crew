@@ -308,7 +308,7 @@ export class Run implements LoopPorts {
     const role =
       task.mode === "review" || task.mode === "sweep"
         ? Object.entries(config.roles).find(([, r]) => r.kind === "reviewer")![0]
-        : task.mode === "work" || task.mode === "peer-review"
+        : task.mode === "work" || task.mode === "peer-review" || task.mode === "retro"
           ? task.role
           : task.author;
     const r = config.roles[role]!;

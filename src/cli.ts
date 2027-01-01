@@ -42,6 +42,7 @@ commands:
   work <role>  one authoring session for <role>, then the review pass if a PR is waiting
   review       the review pass: drive every waiting agent PR through review
   sweep        the reviewer's sweep over whatever the loop missed
+  retro        the team's retro: an author fixes what the last days of runs show went wrong
   poke [--unit-prefix crew-<project>-]
            start <prefix><role>.service for each role a human is waiting on
   app token --slug <s> --repo <owner/name> [--workflows]
@@ -407,7 +408,7 @@ async function main(argv: string[]): Promise<number> {
     if (!values.slug || !values.repo) fail("usage: crew app token --slug <s> --repo <owner/name>");
     return cmdAppToken(values.slug, values.repo, values.workflows);
   }
-  if (cmd === "work" || cmd === "review" || cmd === "sweep" || cmd === "poke") {
+  if (cmd === "work" || cmd === "review" || cmd === "sweep" || cmd === "retro" || cmd === "poke") {
     const root = resolve(values.root);
     const ref = values.ref ?? defaultRef(root);
     const { config, source } = runConfig(root, ref, values.config);

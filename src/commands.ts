@@ -13,6 +13,7 @@ import { configAccess, fetchSnapshots, mintInstallationToken, type GitHubAccess 
 import { githubHost } from "./host.js";
 import { runReview, runSweep, runWork } from "./loop.js";
 import { feedbackDue, planReview, reviewDue, type ReviewsStarted } from "./plan.js";
+import { runRetro } from "./retro.js";
 import { RATE_LIMIT_WAIT_MS, Run, showAt } from "./runner.js";
 import { lockWaitSeconds, tokenFresh, type CachedToken } from "./runtime.js";
 
@@ -110,10 +111,12 @@ export interface RunCmdOptions {
  * @param run does one run, returning its exit status.
  * @param waiting whether any PR has a review step to take.
  */
+export type RunCmd = "work" | "review" | "sweep" | "retro";
+
 export async function runThenReview(
-  cmd: "work" | "review" | "sweep",
+  cmd: RunCmd,
   role: string | undefined,
-  run: (cmd: "work" | "review" | "sweep", role?: string) => Promise<number>,
+  run: (cmd: RunCmd, role?: string) => Promise<number>,
   waiting: () => Promise<boolean>,
 ): Promise<number> {
   if (cmd === "review") return (await waiting()) ? run("review") : 0;
@@ -132,7 +135,7 @@ async function reviewWaiting(config: Config): Promise<boolean> {
  * `crew work <role>`, `crew review`, `crew sweep`, under the lock, which is
  * held through the review pass that follows a turn.
  */
-export async function cmdRun(o: RunCmdOptions, cmd: "work" | "review" | "sweep", role?: string): Promise<number> {
+export async function cmdRun(o: RunCmdOptions, cmd: RunCmd, role?: string): Promise<number> {
   const locked = underLock(o.stateDir, cmd);
   if (locked !== null) return locked;
   const tokenCommand = o.config.github.app
@@ -141,7 +144,7 @@ export async function cmdRun(o: RunCmdOptions, cmd: "work" | "review" | "sweep",
   return runThenReview(cmd, role, (c, r) => oneRun(o, tokenCommand, c, r), () => reviewWaiting(o.config));
 }
 
-async function oneRun(o: RunCmdOptions, tokenCommand: string[] | undefined, cmd: "work" | "review" | "sweep", role?: string): Promise<number> {
+async function oneRun(o: RunCmdOptions, tokenCommand: string[] | undefined, cmd: RunCmd, role?: string): Promise<number> {
   const run = await Run.start({
     config: o.config,
     root: o.root,
@@ -156,6 +159,7 @@ async function oneRun(o: RunCmdOptions, tokenCommand: string[] | undefined, cmd:
   try {
     if (cmd === "work") await runWork(o.config, run, role!);
     else if (cmd === "review") await runReview(o.config, run);
+    else if (cmd === "retro") await runRetro(o.config, run, o.stateDir);
     else await runSweep(o.config, run);
   } catch (e) {
     run.log(`FATAL: ${(e as Error).stack ?? e}`);

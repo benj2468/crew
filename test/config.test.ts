@@ -66,6 +66,17 @@ describe("parseConfig", () => {
     expect(errs[0]).toMatch(/schedule.*nobody/);
   });
 
+  it("runs a scheduled retro only as an author named in retro:", () => {
+    const doc = baseDoc();
+    doc.schedule = { retro: "0 9 * * 1" };
+    expect(errorsOf(doc).join("\n")).toMatch(/schedule\.retro: needs a retro:/);
+    doc.retro = { role: "principal" };
+    expect(errorsOf(doc).join("\n")).toMatch(/retro\.role: principal is not an author/);
+    doc.retro = { role: "backend" };
+    const r = parseConfig(stringify(doc));
+    expect(r.ok && r.config.retro).toEqual({ role: "backend", days: 7 });
+  });
+
   it("does not schedule the reviewer by name", () => {
     const doc = baseDoc();
     doc.schedule = { principal: "0 * * * *" };

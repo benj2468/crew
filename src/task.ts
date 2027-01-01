@@ -31,7 +31,9 @@ export type Task =
   /** Another author role reviews a PR's head commit, read-only, as input to the reviewer. */
   | { mode: "peer-review"; pr: PrRef; role: string; author: string | null; head: string }
   /** The reviewer's periodic sweep over whatever the loop missed. */
-  | { mode: "sweep" };
+  | { mode: "sweep" }
+  /** An author's retro over the last `days` of runs, summarised in `digest`. */
+  | { mode: "retro"; role: string; days: number; digest: string };
 
 /**
  * A session's own account of its outcome (its `RESULT:` line). Advisory: the

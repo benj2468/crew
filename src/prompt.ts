@@ -249,6 +249,25 @@ function firstPart(config: Config, task: Task): string {
     }
     case "sweep":
       return "Mode: sweep";
+    case "retro":
+      return [
+        `Mode: retro (the last ${task.days} days)`,
+        `Your branch prefix: ${config.branchPrefix.replace("{role}", task.role)}`,
+        `Your lane: ${laneOf(config, task.role)}`,
+        `This turn is the team's retro, not your own work. Find what made the team slower, costlier or less ` +
+          `reliable over these days, from the evidence below, and fix each cause where it lives:`,
+        `- In a role's prompt file, a lane, or crew.yaml: open ONE PR with the smallest change that fixes the ` +
+          `pattern. Deleting or shortening an instruction that did not work counts as much as adding one; a prompt ` +
+          `that only grows gets worse. In the PR body, name the evidence each change answers (run ids, counts).`,
+        `- In crew itself (the orchestrator: how it schedules, locks, cleans, times out or salvages): do not work ` +
+          `around it in a prompt. File it where this repo tracks work, for a human to carry to crew, with the evidence.`,
+        `Act only on patterns: the same failure twice or more, or one that cost over an hour or $10. Read a ` +
+          `session's transcript before you blame it. Check the open PRs first, and do not redo a fix already in flight.`,
+        `Nothing worth changing: say so and end \`RESULT: noop\`.`,
+        ``,
+        `Evidence, from crew's run logs:`,
+        task.digest,
+      ].join("\n");
   }
 }
 
