@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { beansAt, salvageWorktree, sessionModel } from "../src/runner.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { TOKEN_REFRESH_MS, beansAt, keepTokenFresh, salvageWorktree, sessionModel } from "../src/runner.js";
 
 let dir: string;
 const git = (...args: string[]) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { stdio: "pipe" });
@@ -89,5 +89,39 @@ describe("sessionModel", () => {
     expect(sessionModel(reviewer, review(2, ["keys"]))).toBe("fable");
     expect(sessionModel(reviewer, { mode: "sweep" })).toBe("fable");
     expect(sessionModel({ ...reviewer, reReviewModel: undefined }, review(3))).toBe("fable");
+  });
+});
+
+describe("keepTokenFresh", () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "crew-token-"));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("writes the token now, refreshes it on a timer, and keeps the last good one when a refresh fails", async () => {
+    vi.useFakeTimers();
+    const file = join(dir, "token");
+    const tokens = ["t1", "boom", "t3"];
+    const logs: string[] = [];
+    const timer = await keepTokenFresh(file, async () => {
+      const t = tokens.shift()!;
+      if (t === "boom") throw new Error("GitHub said no");
+      return t;
+    }, (m) => logs.push(m));
+    expect(readFileSync(file, "utf8")).toBe("t1\n");
+    await vi.advanceTimersByTimeAsync(TOKEN_REFRESH_MS);
+    expect(readFileSync(file, "utf8")).toBe("t1\n");
+    expect(logs).toEqual(["warn: App token refresh failed, retrying: GitHub said no"]);
+    await vi.advanceTimersByTimeAsync(TOKEN_REFRESH_MS);
+    expect(readFileSync(file, "utf8")).toBe("t3\n");
+    clearInterval(timer);
+  });
+
+  it("fails the run when the first token cannot be had", async () => {
+    await expect(keepTokenFresh(join(dir, "token"), async () => "", () => {})).rejects.toThrow("printed nothing");
   });
 });

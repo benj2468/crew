@@ -183,18 +183,19 @@ export function tokenFresh(cache: CachedToken | null, nowMs: number): boolean {
 const sq = (s: string) => `'${s.replaceAll("'", `'"'"'`)}'`;
 
 /**
- * A `gh` that acts as the App: each call asks `tokenCommand` for a token
- * (cached, refreshed before expiry) and runs the real `gh` with it and an
- * empty config dir. If no token can be had, it fails rather than falling back
- * to the operator's login. The host is fixed first, so a session that sets
- * GH_HOST cannot have the App's credentials sent elsewhere.
+ * A `gh` that acts as the App: each call reads the token crew's runner keeps
+ * fresh in `tokenFile` and runs the real `gh` with it and an empty config dir.
+ * The session never needs the App's key, only a repo-scoped token that
+ * expires within the hour. If the file is missing or empty, it fails rather
+ * than falling back to the operator's login. The host is fixed first, so a
+ * session that sets GH_HOST cannot have the App's credentials sent elsewhere.
  */
-export function ghWrapperScript(opts: { tokenCommand: readonly string[]; gh: string; ghConfigDir: string; host: string }): string {
+export function ghWrapperScript(opts: { tokenFile: string; gh: string; ghConfigDir: string; host: string }): string {
   const [tokenVar] = tokenVars(opts.host);
   return [
     "#!/usr/bin/env bash",
     `export GH_HOST=${sq(opts.host)}`,
-    `${tokenVar}=$(${opts.tokenCommand.map(sq).join(" ")}) || exit 1`,
+    `${tokenVar}=$(<${sq(opts.tokenFile)}) && [ -n "$${tokenVar}" ] || exit 1`,
     `export ${tokenVar} GH_CONFIG_DIR=${sq(opts.ghConfigDir)}`,
     `exec ${sq(opts.gh)} "$@"`,
     "",

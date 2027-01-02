@@ -7,10 +7,11 @@
  * human merges the change. Everything it does is logged under
  * `<state>/runs/<date>/<HHMMSS>-<cmd>/` in the layout the dashboard reads.
  */
-import { execFileSync } from "node:child_process";
-import { appendFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFile, execFileSync } from "node:child_process";
+import { appendFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { promisify } from "node:util";
 import { authors, branchPrefixFor, promptFiles, type Config, type MergeMethod } from "./config.js";
 import {
   botIdentity,
@@ -38,6 +39,8 @@ import { endLine, findOnPath, ghWrapperScript, gitEnv, loopLogLine, runDirFor, s
 import { durationMs, runSession } from "./session.js";
 import type { RunResult, Task } from "./task.js";
 
+const execFileP = promisify(execFile);
+
 /** Where and how a run happens. */
 export interface RunOptions {
   config: Config;
@@ -52,8 +55,31 @@ export interface RunOptions {
   /** The command, for the run dir and log tag. */
   cmd: string;
   role?: string;
-  /** argv that prints a fresh App token (for the sessions' gh wrapper). Required when the config names an App. */
+  /** argv that prints a fresh App token, run by the run itself (never by a session) to keep the gh wrapper's token file fresh. Required when the config names an App. */
   tokenCommand?: string[];
+}
+
+/** How often a run re-asks for its App tokens. `crew app token` re-mints one with under ten minutes left, so the file always holds one with eight. */
+export const TOKEN_REFRESH_MS = 2 * 60_000;
+
+/**
+ * Write a token from `mint` to `file` now, then again every
+ * {@link TOKEN_REFRESH_MS}. The first must succeed; a later failure is logged
+ * and retried on the next tick, while the file keeps the last good token. The
+ * timer is unref'd, so it ends with the run's process.
+ */
+export async function keepTokenFresh(file: string, mint: () => Promise<string>, log: (m: string) => void): Promise<NodeJS.Timeout> {
+  const write = async () => {
+    const token = await mint();
+    if (!token) throw new Error("the token command printed nothing");
+    // Written whole, then renamed, so a gh call never reads half a token.
+    writeFileSync(`${file}.tmp`, token + "\n", { mode: 0o600 });
+    renameSync(`${file}.tmp`, file);
+  };
+  await write();
+  const timer = setInterval(() => write().catch((e) => log(`warn: App token refresh failed, retrying: ${(e as Error).message}`)), TOKEN_REFRESH_MS);
+  timer.unref();
+  return timer;
 }
 
 /** How long a run waits out one GitHub rate limit before failing: nobody asks again for it until its next slot. */
@@ -174,19 +200,25 @@ export class Run implements LoopPorts {
     });
     if (config.github.app) {
       if (!opts.tokenCommand) throw new Error("the config names an App, but no token command was given");
-      const tokenCommand = opts.tokenCommand;
+      const [tokenBin, ...tokenArgs] = opts.tokenCommand;
       const binDir = join(run.runDir, "bin");
-      run.#workflowsBinDir = join(run.runDir, "bin-workflows");
       const ghConfigDir = join(stateDir, "gh-config");
       mkdirSync(ghConfigDir, { recursive: true });
       const gh = findOnPath("gh", process.env.PATH);
       if (!gh) throw new Error("gh is not on PATH; sessions need it to act as the App");
-      const wrap = (dir: string, extra: string[]) => {
+      // The token is minted here, outside the session, so a session never needs the App's key.
+      const wrap = async (dir: string, extra: string[]) => {
         mkdirSync(dir, { recursive: true });
-        writeFileSync(join(dir, "gh"), ghWrapperScript({ tokenCommand: [...tokenCommand, ...extra], gh, ghConfigDir, host: githubHost() }), { mode: 0o755 });
+        const tokenFile = join(run.runDir, `token${extra.length ? "-workflows" : ""}`);
+        await keepTokenFresh(tokenFile, () => execFileP(tokenBin!, [...tokenArgs, ...extra], { encoding: "utf8" }).then((r) => r.stdout.trim()), (m) => run.log(m));
+        writeFileSync(join(dir, "gh"), ghWrapperScript({ tokenFile, gh, ghConfigDir, host: githubHost() }), { mode: 0o755 });
       };
-      wrap(binDir, []);
-      wrap(run.#workflowsBinDir, ["--workflows"]);
+      await wrap(binDir, []);
+      // Only when a role may push workflows: an App without `workflows: write` cannot mint this token.
+      if (Object.values(config.roles).some((r) => r.kind === "author" && r.workflows)) {
+        run.#workflowsBinDir = join(run.runDir, "bin-workflows");
+        await wrap(run.#workflowsBinDir, ["--workflows"]);
+      }
       run.#identity = { binDir, ghConfigDir, git: await botIdentity(run.#access, config.repos[0]!, config.github.app) };
     }
     if (config.env.buildJobs !== undefined) run.#identity.buildJobs = config.env.buildJobs;

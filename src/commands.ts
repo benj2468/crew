@@ -228,8 +228,8 @@ export async function poke(
 
 /**
  * `crew app token --slug <s> --repo <owner/name> [--workflows]`: print an installation
- * token, from a cache while it has ten minutes left. What the sessions' gh
- * wrapper calls before every gh command.
+ * token, from a cache while it has ten minutes left. What a run calls, outside
+ * its sessions, to keep the token file their gh wrapper reads fresh.
  */
 export async function cmdAppToken(slug: string, repo: string, workflows = false): Promise<number> {
   const dir = join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "crew");

@@ -46,7 +46,7 @@ commands:
   poke [--unit-prefix crew-<project>-]
            start <prefix><role>.service for each role a human is waiting on
   app token --slug <s> --repo <owner/name> [--workflows]
-           print an App installation token (cached); what sessions' gh calls
+           print an App installation token (cached); what a run calls to keep its sessions' token fresh
   app create [--approver] [--name <n>] [--org <o>] [--port 3999] [--dir <d>]
            create crew's GitHub App (manifest flow); saves its key under --dir.
            --approver: the second, opt-in App that approves PRs (github.approver)

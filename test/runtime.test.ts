@@ -164,16 +164,17 @@ describe("App tokens", () => {
     expect(tokenFresh(null, now)).toBe(false);
   });
 
-  it("wraps gh so every call gets a fresh App token, and fails rather than falling back", () => {
-    const script = ghWrapperScript({ tokenCommand: ["/n/node", "/crew/cli.js", "app", "token", "--root", "/r w"], gh: "/nix/gh", ghConfigDir: "/s/gh", host: "github.com" });
+  it("wraps gh so every call reads the token the run keeps fresh, and fails rather than falling back", () => {
+    const script = ghWrapperScript({ tokenFile: "/r w/token", gh: "/nix/gh", ghConfigDir: "/s/gh", host: "github.com" });
     expect(script.startsWith("#!/usr/bin/env bash\n")).toBe(true);
-    expect(script).toContain("GH_TOKEN=$('/n/node' '/crew/cli.js' 'app' 'token' '--root' '/r w') || exit 1");
+    expect(script).toContain(`GH_TOKEN=$(<'/r w/token') && [ -n "$GH_TOKEN" ] || exit 1`);
     expect(script).toContain("export GH_TOKEN GH_CONFIG_DIR='/s/gh'");
     expect(script).toContain(`exec '/nix/gh' "$@"`);
+    expect(script).not.toContain("app token");
   });
 
   it("gives gh a server's token in the variable gh reads for servers, and fixes the host before asking for it", () => {
-    const script = ghWrapperScript({ tokenCommand: ["crew"], gh: "/gh", ghConfigDir: "/s", host: "ghe.acme.com" });
-    expect(script).toContain("export GH_HOST='ghe.acme.com'\nGH_ENTERPRISE_TOKEN=$('crew') || exit 1\nexport GH_ENTERPRISE_TOKEN ");
+    const script = ghWrapperScript({ tokenFile: "/t", gh: "/gh", ghConfigDir: "/s", host: "ghe.acme.com" });
+    expect(script).toContain(`export GH_HOST='ghe.acme.com'\nGH_ENTERPRISE_TOKEN=$(<'/t') && [ -n "$GH_ENTERPRISE_TOKEN" ] || exit 1\nexport GH_ENTERPRISE_TOKEN `);
   });
 });
